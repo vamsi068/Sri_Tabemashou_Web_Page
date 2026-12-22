@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
-import 'hero_food_video_data.dart';
+import '../models/backend_models.dart';
+import 'safe_media_image.dart';
 
 /// Fallback 3-layer food stage for non-web platforms and VM widget tests.
 class PlatformDropBuildVideo extends StatefulWidget {
@@ -12,7 +13,7 @@ class PlatformDropBuildVideo extends StatefulWidget {
     required this.onBuildFinished,
   });
 
-  final DropBuildDish dish;
+  final HeroAnimationModel dish;
   final int replayToken;
   final bool reducedMotion;
   final VoidCallback onCopyReveal;
@@ -50,14 +51,10 @@ class _PlatformDropBuildVideoState extends State<PlatformDropBuildVideo> {
   Widget build(BuildContext context) {
     return Container(
       color: const Color(0xFF0C0B0B),
-      child: Image.network(
-        widget.dish.endPlateUrl,
+      child: SafeMediaImage(
+        url: widget.dish.endPlateUrl,
         fit: BoxFit.cover,
         alignment: const Alignment(0.24, 0.0),
-        errorBuilder: (_, _, _) => Image.asset(
-          'assets/hero/hero_stage.png',
-          fit: BoxFit.cover,
-        ),
       ),
     );
   }

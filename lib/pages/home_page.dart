@@ -1,11 +1,12 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
-import '../data/menu_data.dart';
-import '../data/site_data.dart';
+import '../core/security_guard.dart';
+import '../state/storefront_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/brand_ornaments.dart';
 import '../widgets/hero_section.dart';
 import '../widgets/menu_section.dart';
+import '../widgets/safe_media_image.dart';
 import 'about_page.dart';
 import 'contact_page.dart';
 import 'gallery_page.dart';
@@ -24,32 +25,10 @@ enum AppTab {
   final String label;
 }
 
-class _CartEntry {
-  const _CartEntry({
-    required this.id,
-    required this.name,
-    required this.price,
-    required this.imageAsset,
-    required this.qty,
-  });
-
-  final String id;
-  final String name;
-  final int price;
-  final String imageAsset;
-  final int qty;
-
-  _CartEntry copyWith({int? qty}) => _CartEntry(
-        id: id,
-        name: name,
-        price: price,
-        imageAsset: imageAsset,
-        qty: qty ?? this.qty,
-      );
-}
-
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  const HomePage({super.key, this.controller});
+
+  final StorefrontController? controller;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -60,18 +39,30 @@ class _HomePageState extends State<HomePage> {
   final _scrollController = ScrollController();
   final _searchController = TextEditingController();
 
+  late final StorefrontController _storefront;
+  late final bool _ownsController;
+
   AppTab _activeTab = AppTab.home;
   bool _showSearch = false;
   String _searchQuery = '';
-  final Map<String, _CartEntry> _cart = <String, _CartEntry>{};
 
-  int get _cartCount => _cart.values.fold(0, (sum, e) => sum + e.qty);
-  int get _cartTotal => _cart.values.fold(0, (sum, e) => sum + e.price * e.qty);
+  @override
+  void initState() {
+    super.initState();
+    _ownsController = widget.controller == null;
+    _storefront = widget.controller ?? StorefrontController();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _storefront.loadAll();
+    });
+  }
 
   @override
   void dispose() {
     _scrollController.dispose();
     _searchController.dispose();
+    if (_ownsController) {
+      _storefront.dispose();
+    }
     super.dispose();
   }
 
@@ -86,76 +77,189 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  void _addHomeMenuItem(MenuItem item) {
-    setState(() {
-      final existing = _cart[item.id];
-      _cart[item.id] = existing != null
-          ? existing.copyWith(qty: existing.qty + 1)
-          : _CartEntry(
-              id: item.id,
-              name: item.name,
-              price: item.price,
-              imageAsset: item.imageAsset,
-              qty: 1,
-            );
-    });
+  Future<void> _openCheckoutDialog() async {
+    final nameCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final notesCtrl = TextEditingController();
+    var submitting = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          backgroundColor: AppColors.cream,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+            side: const BorderSide(color: AppColors.border),
+          ),
+          title: Text('Place Your Order', style: AppText.display(22, color: AppColors.green)),
+          content: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '${_storefront.cartCount} item(s)  •  Total ₹${_storefront.cartTotal.toStringAsFixed(0)} (server-verified)',
+                  style: AppText.body(13, color: AppColors.goldDark, weight: FontWeight.w600),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: nameCtrl,
+                  decoration: _dialogInput('Full Name *'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: phoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration: _dialogInput('Phone Number * (+91)'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: notesCtrl,
+                  maxLines: 2,
+                  decoration: _dialogInput('Spice / delivery notes (optional)'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: submitting ? null : () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: AppColors.green),
+              onPressed: submitting
+                  ? null
+                  : () async {
+                      final err = SecurityGuard.validateName(nameCtrl.text) ??
+                          SecurityGuard.validatePhone(phoneCtrl.text);
+                      if (err != null) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(err), backgroundColor: AppColors.green),
+                        );
+                        return;
+                      }
+                      setModalState(() => submitting = true);
+                      try {
+                        await _storefront.submitOrder(
+                          customerName: nameCtrl.text,
+                          customerPhone: phoneCtrl.text,
+                          notes: notesCtrl.text,
+                        );
+                        if (!ctx.mounted) return;
+                        Navigator.of(ctx).pop();
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Order submitted securely to Supabase!'),
+                            backgroundColor: AppColors.green,
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      } catch (e) {
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(e.toString()),
+                            backgroundColor: const Color(0xFF8B2E2E),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      } finally {
+                        if (ctx.mounted) setModalState(() => submitting = false);
+                      }
+                    },
+              child: submitting
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Text('Confirm Order →'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    nameCtrl.dispose();
+    phoneCtrl.dispose();
+    notesCtrl.dispose();
   }
 
-  void _addShowcaseDish(ShowcaseDish dish) {
-    setState(() {
-      final existing = _cart[dish.id];
-      _cart[dish.id] = existing != null
-          ? existing.copyWith(qty: existing.qty + 1)
-          : _CartEntry(
-              id: dish.id,
-              name: dish.name,
-              price: dish.price,
-              imageAsset: dish.imageAsset,
-              qty: 1,
-            );
-    });
-  }
-
-  void _updateCartQty(String id, int delta) {
-    setState(() {
-      final existing = _cart[id];
-      if (existing == null) return;
-      final next = existing.qty + delta;
-      if (next <= 0) {
-        _cart.remove(id);
-      } else {
-        _cart[id] = existing.copyWith(qty: next);
-      }
-    });
-  }
+  InputDecoration _dialogInput(String label) => InputDecoration(
+        labelText: label,
+        filled: true,
+        fillColor: AppColors.cardBg,
+        isDense: true,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: AppColors.border),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final isCompact = width < 980;
 
-    return Scaffold(
-      key: _scaffoldKey,
-      backgroundColor: AppColors.heroBg,
-      drawer: _buildNavDrawer(),
-      endDrawer: _buildCartDrawer(),
-      body: Column(
-        children: [
-          _buildStickyHeader(width, isCompact),
-          if (_showSearch) _buildSearchBar(),
-          Expanded(
-            child: SingleChildScrollView(
-              controller: _scrollController,
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 280),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                child: KeyedSubtree(
-                  key: ValueKey(_activeTab),
-                  child: _buildActivePage(isCompact),
+    return ListenableBuilder(
+      listenable: _storefront,
+      builder: (context, _) {
+        return Scaffold(
+          key: _scaffoldKey,
+          backgroundColor: AppColors.heroBg,
+          drawer: _buildNavDrawer(),
+          endDrawer: _buildCartDrawer(),
+          body: Column(
+            children: [
+              _buildStickyHeader(width, isCompact),
+              if (_showSearch) _buildSearchBar(),
+              if (_storefront.errorMessage != null) _buildErrorBanner(),
+              Expanded(
+                child: SingleChildScrollView(
+                  controller: _scrollController,
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 280),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    child: KeyedSubtree(
+                      key: ValueKey(_activeTab),
+                      child: _buildActivePage(isCompact),
+                    ),
+                  ),
                 ),
               ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildErrorBanner() {
+    return Container(
+      width: double.infinity,
+      color: const Color(0xFF7B241C),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(Icons.cloud_off_rounded, size: 16, color: Colors.white),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              _storefront.errorMessage ?? 'Unable to reach Supabase backend.',
+              style: AppText.body(12, color: Colors.white),
             ),
+          ),
+          const SizedBox(width: 12),
+          TextButton(
+            onPressed: _storefront.loadAll,
+            style: TextButton.styleFrom(foregroundColor: AppColors.goldLight),
+            child: const Text('Retry'),
           ),
         ],
       ),
@@ -168,13 +272,18 @@ class _HomePageState extends State<HomePage> {
         return Column(
           children: [
             HeroSection(
+              profile: _storefront.profile,
+              animations: _storefront.heroAnimations,
+              isLoading: _storefront.isLoading,
               onExploreMenu: () => _navigateTo(AppTab.menus),
               onBookTable: () => _navigateTo(AppTab.privateDining),
             ),
             MenuSection(
-              cartCount: _cartCount,
+              items: _storefront.menuItems,
+              isLoading: _storefront.isLoading,
               searchQuery: _searchQuery,
-              onAddToCart: _addHomeMenuItem,
+              onAddToCart: _storefront.addToCart,
+              onRefresh: _storefront.loadAll,
             ),
             _buildFooter(isCompact),
           ],
@@ -183,6 +292,8 @@ class _HomePageState extends State<HomePage> {
         return Column(
           children: [
             AboutPage(
+              profile: _storefront.profile,
+              dishCount: _storefront.menuItems.length,
               onExploreMenus: () => _navigateTo(AppTab.menus),
               onGoToGallery: () => _navigateTo(AppTab.gallery),
             ),
@@ -193,31 +304,40 @@ class _HomePageState extends State<HomePage> {
         return Column(
           children: [
             MenusPage(
+              profile: _storefront.profile,
+              items: _storefront.menuItems,
+              isLoading: _storefront.isLoading,
               searchQuery: _searchQuery,
-              onAddDish: _addShowcaseDish,
+              onAddDish: _storefront.addToCart,
+              onRefresh: _storefront.loadAll,
             ),
             _buildFooter(isCompact),
           ],
         );
       case AppTab.gallery:
         return GalleryPage(
+          profile: _storefront.profile,
+          items: _storefront.galleryItems,
+          isLoading: _storefront.isLoading,
           onReserveTable: () => _navigateTo(AppTab.contact),
           onViewMenus: () => _navigateTo(AppTab.menus),
         );
       case AppTab.privateDining:
         return Column(
           children: [
-            const PrivateDiningPage(),
+            PrivateDiningPage(controller: _storefront),
             _buildFooter(isCompact),
           ],
         );
       case AppTab.contact:
-        return const ContactPage();
+        return ContactPage(controller: _storefront);
     }
   }
 
   Widget _buildStickyHeader(double width, bool isCompact) {
     final padX = isCompact ? 16.0 : (width > 1360 ? 52.0 : 28.0);
+    final p = _storefront.profile;
+
     return ClipRect(
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
@@ -275,7 +395,7 @@ class _HomePageState extends State<HomePage> {
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            'Vijayawada  |  Est. 2018',
+                            '${p.city}  |  Est. ${p.establishedYear}',
                             style: AppText.body(
                               11,
                               color: AppColors.body,
@@ -301,9 +421,7 @@ class _HomePageState extends State<HomePage> {
                           });
                         },
                         icon: Icon(
-                          _showSearch
-                              ? Icons.close_rounded
-                              : Icons.search_rounded,
+                          _showSearch ? Icons.close_rounded : Icons.search_rounded,
                           size: 20,
                           color: AppColors.green,
                         ),
@@ -336,7 +454,7 @@ class _HomePageState extends State<HomePage> {
                                   borderRadius: BorderRadius.circular(999),
                                 ),
                                 child: Text(
-                                  '$_cartCount',
+                                  '${_storefront.cartCount}',
                                   style: AppText.body(
                                     10,
                                     color: Colors.white,
@@ -457,7 +575,7 @@ class _HomePageState extends State<HomePage> {
             controller: _searchController,
             autofocus: true,
             onChanged: (v) {
-              setState(() => _searchQuery = v);
+              setState(() => _searchQuery = SecurityGuard.sanitize(v, maxLength: 60));
               if (v.trim().isNotEmpty &&
                   _activeTab != AppTab.menus &&
                   _activeTab != AppTab.home) {
@@ -465,7 +583,7 @@ class _HomePageState extends State<HomePage> {
               }
             },
             decoration: InputDecoration(
-              hintText: 'Search sushi, ramen, momos, pad thai, dragon roll…',
+              hintText: 'Search live Supabase menu…',
               prefixIcon: const Icon(Icons.search_rounded, color: AppColors.goldDark),
               suffixIcon: _searchQuery.isNotEmpty
                   ? IconButton(
@@ -499,6 +617,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _buildFooter(bool isCompact) {
+    final p = _storefront.profile;
     return Container(
       width: double.infinity,
       color: AppColors.greenDeep,
@@ -515,12 +634,12 @@ class _HomePageState extends State<HomePage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'SRI TABEMASHOU',
+                p.brandName,
                 style: AppText.display(20, color: AppColors.goldLight),
               ),
               const SizedBox(height: 8),
               Text(
-                'Japanese • Thai • Indo-Chinese\nCrafted with grace in Vijayawada.',
+                '${p.tagline.isNotEmpty ? "${p.tagline}\n" : ""}Powered by Supabase with RLS Security Firewall.',
                 style: AppText.body(13, color: const Color(0xFFCBD5C0), height: 1.7),
               ),
             ],
@@ -552,7 +671,7 @@ class _HomePageState extends State<HomePage> {
               Text('Visit', style: AppText.display(17, color: AppColors.goldLight)),
               const SizedBox(height: 8),
               Text(
-                'MG Road, Benz Circle, Vijayawada\nOpen Daily  11 AM – 11 PM',
+                '${p.address.isNotEmpty ? p.address : p.city}\n${p.openHours}',
                 style: AppText.body(13, color: const Color(0xFFCBD5C0), height: 1.7),
               ),
             ],
@@ -602,6 +721,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _buildCartDrawer() {
+    final lines = _storefront.cartLines;
     return Drawer(
       backgroundColor: AppColors.cream,
       width: 360,
@@ -624,17 +744,17 @@ class _HomePageState extends State<HomePage> {
               const Divider(color: AppColors.border),
               const SizedBox(height: 8),
               Expanded(
-                child: _cart.isEmpty
+                child: lines.isEmpty
                     ? Center(
                         child: Text(
-                          'Your cart is empty.\nExplore our menu to add signature dishes.',
+                          'Your cart is empty.\nExplore our live menu to add dishes.',
                           style: AppText.body(14, color: AppColors.muted),
                           textAlign: TextAlign.center,
                         ),
                       )
                     : ListView(
                         children: [
-                          for (final entry in _cart.values) _buildCartRow(entry),
+                          for (final line in lines) _buildCartRow(line),
                         ],
                       ),
               ),
@@ -647,7 +767,10 @@ class _HomePageState extends State<HomePage> {
                     'Total',
                     style: AppText.body(15, color: AppColors.body, weight: FontWeight.w600),
                   ),
-                  Text('₹$_cartTotal', style: AppText.display(24, color: AppColors.green)),
+                  Text(
+                    '₹${_storefront.cartTotal.toStringAsFixed(0)}',
+                    style: AppText.display(24, color: AppColors.green),
+                  ),
                 ],
               ),
               const SizedBox(height: 14),
@@ -661,13 +784,13 @@ class _HomePageState extends State<HomePage> {
                       borderRadius: BorderRadius.circular(999),
                     ),
                   ),
-                  onPressed: _cart.isEmpty
+                  onPressed: lines.isEmpty
                       ? null
                       : () {
                           Navigator.of(context).pop();
-                          _navigateTo(AppTab.contact);
+                          _openCheckoutDialog();
                         },
-                  child: const Text('Proceed to Reserve / Order  →'),
+                  child: const Text('Place Order Securely  →'),
                 ),
               ),
             ],
@@ -677,7 +800,7 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _buildCartRow(_CartEntry entry) {
+  Widget _buildCartRow(CartLine line) {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(10),
@@ -690,8 +813,8 @@ class _HomePageState extends State<HomePage> {
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(10),
-            child: Image.asset(
-              entry.imageAsset,
+            child: SafeMediaImage(
+              url: line.item.safeImageUrl,
               width: 52,
               height: 52,
               fit: BoxFit.cover,
@@ -702,21 +825,21 @@ class _HomePageState extends State<HomePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(entry.name, style: AppText.display(15, color: AppColors.green)),
+                Text(line.item.name, style: AppText.display(15, color: AppColors.green)),
                 Text(
-                  '₹${entry.price}',
+                  line.item.formattedPrice,
                   style: AppText.body(12.5, color: AppColors.goldDark, weight: FontWeight.w600),
                 ),
               ],
             ),
           ),
           IconButton(
-            onPressed: () => _updateCartQty(entry.id, -1),
+            onPressed: () => _storefront.updateCartQty(line.item.id, -1),
             icon: const Icon(Icons.remove_circle_outline, size: 19, color: AppColors.green),
           ),
-          Text('${entry.qty}', style: AppText.body(13.5, color: AppColors.ink, weight: FontWeight.w700)),
+          Text('${line.qty}', style: AppText.body(13.5, color: AppColors.ink, weight: FontWeight.w700)),
           IconButton(
-            onPressed: () => _updateCartQty(entry.id, 1),
+            onPressed: () => _storefront.updateCartQty(line.item.id, 1),
             icon: const Icon(Icons.add_circle_outline, size: 19, color: AppColors.green),
           ),
         ],

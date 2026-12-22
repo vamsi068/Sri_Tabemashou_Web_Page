@@ -1,18 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import '../models/backend_models.dart';
 import '../theme/app_theme.dart';
 import 'brand_ornaments.dart';
 import 'hero_food_animation.dart';
 
-/// Pin-to-pin Sri Tabemashou Hero section with the live 3-dish
-/// Drop-Build Food Video Animation in the right-hand visual slot.
+/// Backend-driven Sri Tabemashou Hero section paired with live Supabase
+/// drop-build food video animations.
 class HeroSection extends StatelessWidget {
   const HeroSection({
     super.key,
+    required this.profile,
+    required this.animations,
+    required this.isLoading,
     required this.onExploreMenu,
     required this.onBookTable,
   });
 
+  final RestaurantProfile profile;
+  final List<HeroAnimationModel> animations;
+  final bool isLoading;
   final VoidCallback onExploreMenu;
   final VoidCallback onBookTable;
 
@@ -39,14 +46,11 @@ class HeroSection extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          // Soft botanical sprig top-left matching Mockup 1
           const Positioned(
             left: -14,
             top: 6,
             child: BotanicalCornerAccent(size: 170, opacity: 0.25),
           ),
-
-          // Faint oversized "&" editorial watermark on far left margin
           if (!isCompact)
             Positioned(
               left: -16,
@@ -71,7 +75,11 @@ class HeroSection extends StatelessWidget {
                 children: [
                   _buildLeftColumn(isCompact: true),
                   const SizedBox(height: 24),
-                  const HeroFoodAnimation(isCompact: true),
+                  HeroFoodAnimation(
+                    isCompact: true,
+                    animations: animations,
+                    isLoading: isLoading,
+                  ),
                 ],
               ),
             )
@@ -86,9 +94,13 @@ class HeroSection extends StatelessWidget {
                     child: _buildLeftColumn(isCompact: false),
                   ),
                 ),
-                const Expanded(
+                Expanded(
                   flex: 12,
-                  child: HeroFoodAnimation(isCompact: false),
+                  child: HeroFoodAnimation(
+                    isCompact: false,
+                    animations: animations,
+                    isLoading: isLoading,
+                  ),
                 ),
               ],
             ),
@@ -99,6 +111,12 @@ class HeroSection extends StatelessWidget {
 
   Widget _buildLeftColumn({required bool isCompact}) {
     final headlineSize = isCompact ? 44.0 : 68.0;
+    final eyebrow = profile.heroEyebrow.isNotEmpty
+        ? profile.heroEyebrow
+        : (profile.tagline.isNotEmpty ? profile.tagline : 'FINE ASIAN KITCHEN');
+    final subtitle = profile.heroSubtitle.isNotEmpty
+        ? profile.heroSubtitle
+        : 'Fresh dishes crafted daily and served with grace.';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -108,7 +126,7 @@ class HeroSection extends StatelessWidget {
         const SizedBox(height: 12),
 
         Text(
-          'JAPANESE  •  THAI  •  INDO-CHINESE',
+          eyebrow,
           style: AppText.body(
             isCompact ? 10.5 : 11.5,
             color: AppColors.goldDark,
@@ -118,7 +136,6 @@ class HeroSection extends StatelessWidget {
         ),
         const SizedBox(height: 16),
 
-        // Monumental 3-line display headline matching Mockup 1
         Text(
           'Where Three',
           style: AppText.display(
@@ -178,7 +195,7 @@ class HeroSection extends StatelessWidget {
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 440),
           child: Text(
-            'An exquisite journey through Japanese precision, Thai soul and Indo-Chinese fire — crafted into unforgettable flavour, plated with grace.',
+            subtitle,
             style: AppText.body(
               isCompact ? 14 : 15,
               color: AppColors.body,
@@ -188,7 +205,6 @@ class HeroSection extends StatelessWidget {
         ),
         const SizedBox(height: 28),
 
-        // Dual CTA Row matching Mockup 1
         Wrap(
           spacing: 24,
           runSpacing: 14,
@@ -236,56 +252,56 @@ class HeroSection extends StatelessWidget {
         ),
         const SizedBox(height: 34),
 
-        // 3-Column Editorial Stats Bar (Mockup 1)
         _buildStatsBar(),
         const SizedBox(height: 20),
 
-        // Open Daily | Vijayawada metadata strip
         Wrap(
           spacing: 16,
           runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Icons.access_time_rounded,
-                  size: 15,
-                  color: AppColors.goldDark,
-                ),
-                const SizedBox(width: 7),
-                Text(
-                  'Open Daily  11 AM – 11 PM',
-                  style: AppText.body(
-                    12.5,
-                    color: AppColors.green,
-                    weight: FontWeight.w500,
+            if (profile.openHours.isNotEmpty)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.access_time_rounded,
+                    size: 15,
+                    color: AppColors.goldDark,
                   ),
-                ),
-              ],
-            ),
-            if (!isCompact)
+                  const SizedBox(width: 7),
+                  Text(
+                    profile.openHours,
+                    style: AppText.body(
+                      12.5,
+                      color: AppColors.green,
+                      weight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            if (!isCompact && profile.openHours.isNotEmpty && profile.address.isNotEmpty)
               Container(width: 1, height: 14, color: AppColors.border),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Icons.location_on_outlined,
-                  size: 15,
-                  color: AppColors.goldDark,
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  'Vijayawada, Andhra Pradesh',
-                  style: AppText.body(
-                    12.5,
-                    color: AppColors.green,
-                    weight: FontWeight.w500,
+            if (profile.address.isNotEmpty)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.location_on_outlined,
+                    size: 15,
+                    color: AppColors.goldDark,
                   ),
-                ),
-              ],
-            ),
+                  const SizedBox(width: 5),
+                  Text(
+                    profile.address,
+                    style: AppText.body(
+                      12.5,
+                      color: AppColors.green,
+                      weight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
           ],
         ),
       ],
@@ -335,7 +351,7 @@ class HeroSection extends StatelessWidget {
                     Icon(Icons.star_outline_rounded, size: 15, color: AppColors.gold),
                   ],
                 ),
-                title: '4.9 Rated',
+                title: '${profile.guestRating.toStringAsFixed(1)} Rated',
                 subtitle: 'by Our Guests',
                 extra: Row(
                   mainAxisAlignment: MainAxisAlignment.center,

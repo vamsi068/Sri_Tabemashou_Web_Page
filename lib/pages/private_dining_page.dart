@@ -1,16 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import '../data/site_data.dart';
+import '../core/security_guard.dart';
+import '../models/backend_models.dart';
+import '../state/storefront_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/brand_ornaments.dart';
+import '../widgets/safe_media_image.dart';
 import '../widgets/tilt_card.dart';
 
-/// Pin-to-pin Private Dining page matching the uploaded Private Dining mockup:
-/// Top editorial split + candlelit Orchid Room visual,
-/// 3 Experience Package cards (with dark-emerald MOST LOVED center card),
-/// and interactive overlapping Private Dining booking card.
+/// 100% Supabase-backed Private Dining Page:
+/// Reads live packages from `dining_packages` and submits validated enquiries
+/// directly to `private_dining_bookings` (write-only RLS).
 class PrivateDiningPage extends StatefulWidget {
-  const PrivateDiningPage({super.key});
+  const PrivateDiningPage({
+    super.key,
+    required this.controller,
+  });
+
+  final StorefrontController controller;
 
   @override
   State<PrivateDiningPage> createState() => _PrivateDiningPageState();
@@ -24,7 +31,8 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
 
   DateTime? _preferredDate;
   String _guests = '16 – 30 Guests';
-  String _selectedPackage = diningPackages[1].name;
+  String? _selectedPackage;
+  bool _submitting = false;
 
   @override
   void dispose() {
@@ -45,12 +53,12 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
     if (picked != null) setState(() => _preferredDate = picked);
   }
 
-  void _selectPackage(DiningPackage pkg) {
+  void _selectPackage(DiningPackageModel pkg) {
     setState(() {
       _selectedPackage = pkg.name;
-      if (pkg.id == 'intimate') _guests = '8 – 16 Guests';
-      if (pkg.id == 'celebration') _guests = '16 – 30 Guests';
-      if (pkg.id == 'corporate') _guests = '20 – 40 Guests';
+      if (pkg.guestsLabel.isNotEmpty) {
+        _guests = pkg.guestsLabel.replaceFirst('For ', '');
+      }
     });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -62,13 +70,13 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
     );
   }
 
-  void _submitBooking() {
-    final name = _nameCtrl.text.trim();
-    final contact = _contactCtrl.text.trim();
-    if (name.isEmpty || contact.isEmpty) {
+  Future<void> _submitBooking() async {
+    final nameErr = SecurityGuard.validateName(_nameCtrl.text);
+    final contactErr = SecurityGuard.validateContact(_contactCtrl.text);
+    if (nameErr != null || contactErr != null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please enter your name and phone/email to request a booking.'),
+        SnackBar(
+          content: Text(nameErr ?? contactErr!),
           backgroundColor: AppColors.green,
           behavior: SnackBarBehavior.floating,
         ),
@@ -76,33 +84,62 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
       return;
     }
 
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.cream,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-          side: const BorderSide(color: AppColors.border),
-        ),
-        title: Text('Private Dining Enquiry Sent', style: AppText.display(22)),
-        content: Text(
-          'Thank you, $name! Our events team has received your enquiry for $_selectedPackage ($_guests) and will reach out to $contact within 24 hours.',
-          style: AppText.body(14),
-        ),
-        actions: [
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.green),
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              _nameCtrl.clear();
-              _contactCtrl.clear();
-              _notesCtrl.clear();
-            },
-            child: const Text('Done'),
+    final pkgName = _selectedPackage ??
+        (widget.controller.diningPackages.isNotEmpty
+            ? widget.controller.diningPackages.first.name
+            : 'Custom Private Dining');
+
+    setState(() => _submitting = true);
+    try {
+      await widget.controller.submitPrivateDiningBooking(
+        fullName: _nameCtrl.text,
+        contact: _contactCtrl.text,
+        preferredDate: _preferredDate,
+        guests: _guests,
+        packageName: pkgName,
+        notes: _notesCtrl.text,
+      );
+
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppColors.cream,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+            side: const BorderSide(color: AppColors.border),
           ),
-        ],
-      ),
-    );
+          title: Text('Private Dining Enquiry Saved', style: AppText.display(22)),
+          content: Text(
+            'Thank you! Your enquiry for $pkgName ($_guests) has been saved securely in our system. Our events team will reach out within 24 hours.',
+            style: AppText.body(14),
+          ),
+          actions: [
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: AppColors.green),
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _nameCtrl.clear();
+                _contactCtrl.clear();
+                _notesCtrl.clear();
+              },
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString()),
+          backgroundColor: const Color(0xFF8B2E2E),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
   }
 
   @override
@@ -110,6 +147,11 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
     final width = MediaQuery.sizeOf(context).width;
     final isCompact = width < 1020;
     final padX = isCompact ? 18.0 : (width > 1360 ? 64.0 : 32.0);
+    final packages = widget.controller.diningPackages;
+    final activePkg = _selectedPackage ??
+        (packages.isNotEmpty
+            ? (packages.where((p) => p.isMostLoved).firstOrNull ?? packages.first).name
+            : 'Custom Private Dining');
 
     return Container(
       width: double.infinity,
@@ -122,10 +164,8 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
             top: 8,
             child: BotanicalCornerAccent(size: 165, opacity: 0.22),
           ),
-
           Column(
             children: [
-              // Top Hero Split: Left intro + Right Orchid Room candlelit salon
               if (isCompact)
                 Padding(
                   padding: EdgeInsets.fromLTRB(padX, 24, padX, 20),
@@ -171,7 +211,6 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
                   ],
                 ),
 
-              // Bottom Section: 3 Experience Packages (left) + Floating Booking Card (right)
               Padding(
                 key: _packagesKey,
                 padding: EdgeInsets.fromLTRB(padX, isCompact ? 16 : 8, padX, 48),
@@ -181,12 +220,9 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
                         children: [
                           _buildPackagesHeader(isCompact: true),
                           const SizedBox(height: 18),
-                          for (final pkg in diningPackages) ...[
-                            _buildPackageCard(pkg),
-                            const SizedBox(height: 16),
-                          ],
-                          const SizedBox(height: 8),
-                          _buildBookingCard(),
+                          _buildPackagesSection(packages, activePkg, isCompact: true),
+                          const SizedBox(height: 16),
+                          _buildBookingCard(packages, activePkg),
                         ],
                       )
                     : Row(
@@ -199,27 +235,16 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
                               children: [
                                 _buildPackagesHeader(isCompact: false),
                                 const SizedBox(height: 18),
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    for (var i = 0; i < diningPackages.length; i++) ...[
-                                      if (i > 0) const SizedBox(width: 14),
-                                      Expanded(
-                                        child: _buildPackageCard(diningPackages[i]),
-                                      ),
-                                    ],
-                                  ],
-                                ),
+                                _buildPackagesSection(packages, activePkg, isCompact: false),
                               ],
                             ),
                           ),
                           const SizedBox(width: 24),
-                          // Overlap upward slightly over the Orchid Room bottom edge like the mockup!
                           Expanded(
                             flex: 4,
                             child: Transform.translate(
                               offset: const Offset(0, -48),
-                              child: _buildBookingCard(),
+                              child: _buildBookingCard(packages, activePkg),
                             ),
                           ),
                         ],
@@ -232,8 +257,58 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
     );
   }
 
+  Widget _buildPackagesSection(
+    List<DiningPackageModel> packages,
+    String activePkg, {
+    required bool isCompact,
+  }) {
+    if (widget.controller.isLoading) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 48),
+        child: Center(child: CircularProgressIndicator(color: AppColors.gold)),
+      );
+    }
+
+    if (packages.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(28),
+        decoration: BoxDecoration(
+          color: AppColors.cardBg,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: Text(
+          'No packages found in Supabase `dining_packages` yet. Run supabase/security_firewall_and_schema.sql or add packages in Supabase.',
+          style: AppText.body(13.5, color: AppColors.muted),
+        ),
+      );
+    }
+
+    if (isCompact) {
+      return Column(
+        children: [
+          for (final pkg in packages) ...[
+            _buildPackageCard(pkg, activePkg == pkg.name),
+            const SizedBox(height: 16),
+          ],
+        ],
+      );
+    }
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var i = 0; i < packages.length; i++) ...[
+          if (i > 0) const SizedBox(width: 14),
+          Expanded(child: _buildPackageCard(packages[i], activePkg == packages[i].name)),
+        ],
+      ],
+    );
+  }
+
   Widget _buildTopIntro({required bool isCompact}) {
     final hSize = isCompact ? 38.0 : 58.0;
+    final p = widget.controller.profile;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -242,13 +317,8 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
             Container(width: 20, height: 1, color: AppColors.gold),
             const SizedBox(width: 10),
             Text(
-              'SRI TABEMASHOU  •  VIJAYAWADA',
-              style: AppText.body(
-                11,
-                color: AppColors.goldDark,
-                weight: FontWeight.w600,
-                letterSpacing: 3.0,
-              ),
+              '${p.brandName}  •  ${p.city.toUpperCase()}',
+              style: AppText.body(11, color: AppColors.goldDark, weight: FontWeight.w600, letterSpacing: 3.0),
             ),
             const SizedBox(width: 10),
             Container(width: 20, height: 1, color: AppColors.gold),
@@ -276,103 +346,27 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
         const SizedBox(height: 4),
         Text(
           'for Unforgettable Moments',
-          style: AppText.displayItalic(
-            isCompact ? 24 : 34,
-            color: AppColors.green,
-            weight: FontWeight.w400,
-          ),
+          style: AppText.displayItalic(isCompact ? 24 : 34, color: AppColors.green),
         ),
         const SizedBox(height: 14),
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 460),
           child: Text(
-            'Intimate gatherings, celebrations and corporate evenings — hosted in our serene private salons with bespoke menus, dedicated service and bespoke ambience.',
+            'Intimate gatherings, celebrations and corporate evenings — hosted in our serene private salons with bespoke menus and dedicated service.',
             style: AppText.body(13.5, color: AppColors.body, height: 1.6),
           ),
         ),
         const SizedBox(height: 22),
-
-        Wrap(
-          spacing: 20,
-          runSpacing: 12,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: AppColors.green,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.fromLTRB(22, 12, 12, 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(999),
-                  side: BorderSide(color: AppColors.gold.withValues(alpha: 0.45)),
-                ),
-              ),
-              onPressed: () {
-                final ctx = _packagesKey.currentContext;
-                if (ctx != null) {
-                  Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 550));
-                }
-              },
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text('Plan Your Event', style: TextStyle(fontSize: 13)),
-                  const SizedBox(width: 10),
-                  Container(
-                    width: 22,
-                    height: 22,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: AppColors.goldLight.withValues(alpha: 0.7)),
-                    ),
-                    child: const Icon(Icons.arrow_forward_rounded, size: 12, color: AppColors.goldLight),
-                  ),
-                ],
-              ),
-            ),
-            InkWell(
-              onTap: () {
-                final ctx = _packagesKey.currentContext;
-                if (ctx != null) {
-                  Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 550));
-                }
-              },
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.only(bottom: 2),
-                    decoration: const BoxDecoration(
-                      border: Border(bottom: BorderSide(color: AppColors.gold)),
-                    ),
-                    child: Text(
-                      'View Packages',
-                      style: AppText.body(13.5, color: AppColors.green, weight: FontWeight.w500),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  const Icon(Icons.arrow_forward_rounded, size: 15, color: AppColors.goldDark),
-                ],
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 22),
-
-        // 3 Feature highlights bar
         Container(
           constraints: const BoxConstraints(maxWidth: 480),
           padding: const EdgeInsets.symmetric(vertical: 12),
           decoration: const BoxDecoration(
-            border: Border(
-              top: BorderSide(color: AppColors.border),
-              bottom: BorderSide(color: AppColors.border),
-            ),
+            border: Border(top: BorderSide(color: AppColors.border), bottom: BorderSide(color: AppColors.border)),
           ),
           child: Row(
             children: [
               Expanded(child: _miniFeature(Icons.groups_outlined, '8 – 40 Guests', 'Intimate & Group Seating')),
-              Expanded(child: _miniFeature(Icons.restaurant_menu_outlined, 'Bespoke Menus', 'Japanese • Thai • Indo-Chinese')),
+              Expanded(child: _miniFeature(Icons.restaurant_menu_outlined, 'Bespoke Menus', 'Curated Live')),
               Expanded(child: _miniFeature(Icons.eco_outlined, 'Dedicated Host', 'Personalised Service')),
             ],
           ),
@@ -418,23 +412,16 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
         Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Text(
-              'Choose Your ',
-              style: AppText.display(isCompact ? 26 : 32, color: AppColors.green),
-            ),
-            Text(
-              'Experience',
-              style: AppText.displayItalic(isCompact ? 28 : 34, color: AppColors.gold),
-            ),
+            Text('Choose Your ', style: AppText.display(isCompact ? 26 : 32, color: AppColors.green)),
+            Text('Experience', style: AppText.displayItalic(isCompact ? 28 : 34, color: AppColors.gold)),
           ],
         ),
       ],
     );
   }
 
-  Widget _buildPackageCard(DiningPackage pkg) {
+  Widget _buildPackageCard(DiningPackageModel pkg, bool isSelected) {
     final featured = pkg.isMostLoved;
-    final isSelected = _selectedPackage == pkg.name;
 
     return TiltCard(
       radius: 18,
@@ -467,16 +454,12 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
                   borderRadius: BorderRadius.circular(12),
                   child: AspectRatio(
                     aspectRatio: 334 / 142,
-                    child: Image.asset(
-                      pkg.imageAsset,
-                      fit: BoxFit.cover,
-                      filterQuality: FilterQuality.high,
-                    ),
+                    child: SafeMediaImage(url: pkg.safeImageUrl, fit: BoxFit.cover),
                   ),
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  pkg.desc,
+                  pkg.description,
                   style: AppText.body(
                     11.5,
                     color: featured ? const Color(0xFFD9E3D7) : AppColors.body,
@@ -494,11 +477,7 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
                         Expanded(
                           child: Text(
                             f,
-                            style: AppText.body(
-                              11.2,
-                              color: featured ? Colors.white : AppColors.ink,
-                              height: 1.25,
-                            ),
+                            style: AppText.body(11.2, color: featured ? Colors.white : AppColors.ink, height: 1.25),
                           ),
                         ),
                       ],
@@ -511,13 +490,10 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
                       children: [
                         TextSpan(
                           text: 'From ',
-                          style: AppText.body(
-                            11.5,
-                            color: featured ? const Color(0xFFCBD5C0) : AppColors.muted,
-                          ),
+                          style: AppText.body(11.5, color: featured ? const Color(0xFFCBD5C0) : AppColors.muted),
                         ),
                         TextSpan(
-                          text: pkg.pricePerGuest,
+                          text: '₹${pkg.pricePerGuest}',
                           style: AppText.display(
                             17,
                             color: featured ? AppColors.goldLight : AppColors.green,
@@ -526,10 +502,7 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
                         ),
                         TextSpan(
                           text: ' per guest',
-                          style: AppText.body(
-                            11.5,
-                            color: featured ? const Color(0xFFCBD5C0) : AppColors.muted,
-                          ),
+                          style: AppText.body(11.5, color: featured ? const Color(0xFFCBD5C0) : AppColors.muted),
                         ),
                       ],
                     ),
@@ -552,21 +525,14 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
                           onTap: () => _selectPackage(pkg),
                           child: Container(
                             padding: const EdgeInsets.only(bottom: 2),
-                            decoration: const BoxDecoration(
-                              border: Border(bottom: BorderSide(color: AppColors.gold)),
-                            ),
-                            child: Text(
-                              'Select Package  →',
-                              style: AppText.body(12, color: AppColors.green, weight: FontWeight.w600),
-                            ),
+                            decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.gold))),
+                            child: Text('Select Package  →', style: AppText.body(12, color: AppColors.green, weight: FontWeight.w600)),
                           ),
                         ),
                 ),
               ],
             ),
           ),
-
-          // "MOST LOVED" gold badge at top center of the featured Celebration card
           if (featured)
             Positioned(
               top: -11,
@@ -597,10 +563,16 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
     );
   }
 
-  Widget _buildBookingCard() {
+  Widget _buildBookingCard(List<DiningPackageModel> packages, String activePkg) {
     final dateText = _preferredDate == null
         ? 'Select date'
         : '${_preferredDate!.day}/${_preferredDate!.month}/${_preferredDate!.year}';
+
+    final packageNames = packages.isNotEmpty
+        ? packages.map((p) => p.name).toList()
+        : <String>['Custom Private Dining'];
+
+    final dropdownPkg = packageNames.contains(activePkg) ? activePkg : packageNames.first;
 
     return Container(
       padding: const EdgeInsets.all(22),
@@ -621,16 +593,8 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
         children: [
           const Center(child: Icon(Icons.spa_outlined, size: 22, color: AppColors.gold)),
           const SizedBox(height: 4),
-          Text(
-            'Reserve Your',
-            style: AppText.display(22, color: AppColors.green),
-            textAlign: TextAlign.center,
-          ),
-          Text(
-            'Private Dining',
-            style: AppText.displayItalic(24, color: AppColors.gold),
-            textAlign: TextAlign.center,
-          ),
+          Text('Reserve Your', style: AppText.display(22, color: AppColors.green), textAlign: TextAlign.center),
+          Text('Private Dining', style: AppText.displayItalic(24, color: AppColors.gold), textAlign: TextAlign.center),
           const SizedBox(height: 4),
           Text(
             'Share your details and our events team will reply within 24 hours.',
@@ -699,13 +663,12 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
 
           _fieldLabel('Select Package'),
           DropdownButtonFormField<String>(
-            initialValue: _selectedPackage,
+            initialValue: dropdownPkg,
             isExpanded: true,
             decoration: _deco(''),
             style: AppText.body(12, color: AppColors.ink),
             items: [
-              for (final p in diningPackages)
-                DropdownMenuItem(value: p.name, child: Text(p.name)),
+              for (final name in packageNames) DropdownMenuItem(value: name, child: Text(name)),
             ],
             onChanged: (v) {
               if (v != null) setState(() => _selectedPackage = v);
@@ -728,8 +691,14 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
               padding: const EdgeInsets.symmetric(vertical: 14),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
             ),
-            onPressed: _submitBooking,
-            child: const Text('Request Booking  →', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+            onPressed: _submitting ? null : _submitBooking,
+            child: _submitting
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  )
+                : const Text('Request Booking  →', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
           ),
           const SizedBox(height: 8),
           Wrap(
@@ -739,7 +708,7 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
             children: [
               const Icon(Icons.verified_user_outlined, size: 12, color: AppColors.goldDark),
               Text(
-                'No advance payment  •  Complimentary consultation',
+                'Protected by RLS Firewall  •  No advance payment',
                 style: AppText.body(10, color: AppColors.muted),
                 textAlign: TextAlign.center,
               ),

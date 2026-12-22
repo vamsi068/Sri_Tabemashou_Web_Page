@@ -1,22 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import '../data/menu_data.dart';
+import '../models/backend_models.dart';
 import '../theme/app_theme.dart';
 import 'brand_ornaments.dart';
+import 'safe_media_image.dart';
 import 'tilt_card.dart';
 
-/// Pin-to-pin 3D Menu UI matching Mockup 2 with 5-card desktop row,
-/// protruding Bestseller seal, 3D hover tilt, and Z-lifted floating dishes.
+/// 100% Supabase-backed 3D Menu Grid (zero hardcoded dish items).
 class MenuSection extends StatefulWidget {
   const MenuSection({
     super.key,
+    required this.items,
+    required this.isLoading,
     required this.onAddToCart,
-    required this.cartCount,
+    required this.onRefresh,
     this.searchQuery = '',
   });
 
-  final ValueChanged<MenuItem> onAddToCart;
-  final int cartCount;
+  final List<MenuItemModel> items;
+  final bool isLoading;
+  final ValueChanged<MenuItemModel> onAddToCart;
+  final VoidCallback onRefresh;
   final String searchQuery;
 
   @override
@@ -24,22 +28,12 @@ class MenuSection extends StatefulWidget {
 }
 
 class _MenuSectionState extends State<MenuSection> {
-  String _selectedFilter = 'All';
+  String _selectedCategory = 'All';
   bool _showAllItems = false;
   final Set<String> _favorites = <String>{};
   final Set<String> _recentlyAdded = <String>{};
 
-  // Exact filter pills from Mockup 2
-  static const _filters = <String>[
-    'All',
-    'Sushi',
-    'Ramen',
-    'Momos',
-    'Noodles',
-    'Biryani',
-  ];
-
-  void _handleAdd(MenuItem item) {
+  void _handleAdd(MenuItemModel item) {
     widget.onAddToCart(item);
     setState(() => _recentlyAdded.add(item.id));
     Future<void>.delayed(const Duration(milliseconds: 1100), () {
@@ -48,31 +42,38 @@ class _MenuSectionState extends State<MenuSection> {
     });
   }
 
-  List<MenuItem> get _filteredItems {
-    final q = widget.searchQuery.trim().toLowerCase();
-    Iterable<MenuItem> list = menuItems;
+  List<String> get _categories {
+    final cats = <String>{'All'};
+    for (final item in widget.items) {
+      if (item.category.isNotEmpty) cats.add(item.category);
+    }
+    return cats.toList();
+  }
 
-    if (_selectedFilter != 'All') {
+  List<MenuItemModel> get _filteredItems {
+    final q = widget.searchQuery.trim().toLowerCase();
+    Iterable<MenuItemModel> list = widget.items;
+
+    if (_selectedCategory != 'All') {
       list = list.where(
-        (m) =>
-            m.filterKey.toLowerCase() == _selectedFilter.toLowerCase() ||
-            m.category.toLowerCase() == _selectedFilter.toLowerCase(),
+        (m) => m.category.toLowerCase() == _selectedCategory.toLowerCase(),
       );
-    } else if (!_showAllItems && q.isEmpty) {
-      // Initial view matches Mockup 2's exact 5-across house favourites
-      list = list.where((m) => m.isHouseFavourite);
     }
 
     if (q.isNotEmpty) {
       list = list.where(
         (m) =>
             m.name.toLowerCase().contains(q) ||
-            m.shortTitle.toLowerCase().contains(q) ||
             m.category.toLowerCase().contains(q) ||
-            m.desc.toLowerCase().contains(q),
+            m.description.toLowerCase().contains(q),
       );
     }
-    return list.toList();
+
+    final result = list.toList();
+    if (_selectedCategory == 'All' && !_showAllItems && q.isEmpty && result.length > 5) {
+      return result.take(5).toList();
+    }
+    return result;
   }
 
   @override
@@ -80,7 +81,7 @@ class _MenuSectionState extends State<MenuSection> {
     final width = MediaQuery.sizeOf(context).width;
     final isCompact = width < 920;
     final horizontalPad = isCompact ? 18.0 : (width > 1360 ? 48.0 : 28.0);
-    final items = _filteredItems;
+    final visible = _filteredItems;
 
     return Container(
       width: double.infinity,
@@ -101,7 +102,6 @@ class _MenuSectionState extends State<MenuSection> {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          // Faint botanical line-art leaves on top-left & top-right (Mockup 2)
           const Positioned(
             left: -24,
             top: -12,
@@ -115,7 +115,6 @@ class _MenuSectionState extends State<MenuSection> {
 
           Column(
             children: [
-              // Centered eyebrow flanked by gold botanical sprigs
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
@@ -136,7 +135,6 @@ class _MenuSectionState extends State<MenuSection> {
               ),
               const SizedBox(height: 10),
 
-              // Monumental "Explore Our Menu" with emerald script & gold swoosh
               Wrap(
                 alignment: WrapAlignment.center,
                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -173,26 +171,43 @@ class _MenuSectionState extends State<MenuSection> {
               ),
               const SizedBox(height: 12),
 
-              // Subheader + Chef note + Pill filter bar matching Mockup 2
               _buildSubheaderAndFilters(isCompact),
               const SizedBox(height: 36),
 
-              // 5-Card 3D Tilt Grid
-              if (items.isEmpty)
+              if (widget.isLoading)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 64),
+                  child: CircularProgressIndicator(color: AppColors.gold),
+                )
+              else if (visible.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 48),
-                  child: Text(
-                    'No dishes match your filter right now.',
-                    style: AppText.body(15, color: AppColors.muted),
+                  child: Column(
+                    children: [
+                      Text(
+                        widget.items.isEmpty
+                            ? 'No menu items found in Supabase `menu_items` yet.'
+                            : 'No dishes match your filter right now.',
+                        style: AppText.body(15, color: AppColors.muted),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: widget.onRefresh,
+                        icon: const Icon(Icons.refresh_rounded, size: 16),
+                        label: const Text('Reload from Supabase'),
+                      ),
+                    ],
                   ),
                 )
               else
-                _buildResponsiveGrid(items, width),
+                _buildResponsiveGrid(visible, width),
 
               const SizedBox(height: 38),
 
-              // Bottom centered "View Full Menu →" editorial divider (Mockup 2)
-              if (_selectedFilter == 'All' && widget.searchQuery.trim().isEmpty)
+              if (_selectedCategory == 'All' &&
+                  widget.searchQuery.trim().isEmpty &&
+                  widget.items.length > 5)
                 _buildViewFullMenuBar(),
             ],
           ),
@@ -203,7 +218,7 @@ class _MenuSectionState extends State<MenuSection> {
 
   Widget _buildSubheaderAndFilters(bool isCompact) {
     final subtitle = Text(
-      'Handcrafted flavours from across Asia,\nmade fresh with premium ingredients.',
+      'Live menu fetched directly from Supabase,\nmade fresh daily with premium ingredients.',
       style: AppText.body(
         isCompact ? 13.5 : 14.5,
         color: AppColors.body,
@@ -212,68 +227,23 @@ class _MenuSectionState extends State<MenuSection> {
       textAlign: TextAlign.center,
     );
 
-    final chefNote = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          'Five house favourites, curated\ndaily by Chef Kenji & Team',
-          style: AppText.body(11.5, color: AppColors.body, height: 1.4),
-          textAlign: TextAlign.right,
-        ),
-        const SizedBox(width: 8),
-        const GoldSprig(size: 20),
-      ],
-    );
-
     final chips = Wrap(
       spacing: 8,
       runSpacing: 8,
       alignment: isCompact ? WrapAlignment.center : WrapAlignment.end,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        for (final f in _filters)
+        for (final cat in _categories)
           _FilterPill(
-            label: f,
-            selected: _selectedFilter == f,
-            onTap: () => setState(() => _selectedFilter = f),
+            label: cat,
+            selected: _selectedCategory == cat,
+            onTap: () => setState(() => _selectedCategory = cat),
           ),
-        InkWell(
-          onTap: () => setState(() {
-            _selectedFilter = 'All';
-            _showAllItems = !_showAllItems;
-          }),
-          borderRadius: BorderRadius.circular(999),
-          child: Tooltip(
-            message: _showAllItems ? 'Show 5 House Favourites' : 'Show Full Menu',
-            child: Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: _showAllItems ? AppColors.green : AppColors.cardBg,
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: _showAllItems ? AppColors.green : AppColors.border,
-                ),
-              ),
-              child: Icon(
-                Icons.tune_rounded,
-                size: 16,
-                color: _showAllItems ? Colors.white : AppColors.green,
-              ),
-            ),
-          ),
-        ),
       ],
     );
 
     if (isCompact) {
-      return Column(
-        children: [
-          subtitle,
-          const SizedBox(height: 18),
-          chips,
-        ],
-      );
+      return Column(children: [subtitle, const SizedBox(height: 18), chips]);
     }
 
     return Row(
@@ -283,20 +253,13 @@ class _MenuSectionState extends State<MenuSection> {
         Expanded(flex: 4, child: Center(child: subtitle)),
         Expanded(
           flex: 5,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              chefNote,
-              const SizedBox(height: 14),
-              chips,
-            ],
-          ),
+          child: Align(alignment: Alignment.centerRight, child: chips),
         ),
       ],
     );
   }
 
-  Widget _buildResponsiveGrid(List<MenuItem> items, double screenWidth) {
+  Widget _buildResponsiveGrid(List<MenuItemModel> items, double screenWidth) {
     final cols = screenWidth >= 1140
         ? 5
         : screenWidth >= 860
@@ -308,8 +271,7 @@ class _MenuSectionState extends State<MenuSection> {
     return LayoutBuilder(
       builder: (context, constraints) {
         const spacing = 16.0;
-        final cardWidth =
-            (constraints.maxWidth - spacing * (cols - 1)) / cols;
+        final cardWidth = (constraints.maxWidth - spacing * (cols - 1)) / cols;
 
         return Wrap(
           spacing: spacing,
@@ -331,9 +293,9 @@ class _MenuSectionState extends State<MenuSection> {
                   }),
                   onAddToCart: () => _handleAdd(items[i]),
                 )
-                    .animate(delay: (i * 70).ms)
-                    .fadeIn(duration: 500.ms)
-                    .slideY(begin: 0.12, end: 0),
+                    .animate(delay: (i * 60).ms)
+                    .fadeIn(duration: 450.ms)
+                    .slideY(begin: 0.1, end: 0),
               ),
           ],
         );
@@ -363,24 +325,18 @@ class _MenuSectionState extends State<MenuSection> {
                 Container(
                   padding: const EdgeInsets.only(bottom: 3),
                   decoration: const BoxDecoration(
-                    border: Border(
-                      bottom: BorderSide(color: AppColors.gold, width: 1.2),
-                    ),
+                    border: Border(bottom: BorderSide(color: AppColors.gold, width: 1.2)),
                   ),
                   child: Text(
-                    _showAllItems ? 'Show House Favourites' : 'View Full Menu',
-                    style: AppText.body(
-                      14,
-                      color: AppColors.green,
-                      weight: FontWeight.w600,
-                    ),
+                    _showAllItems
+                        ? 'Show Top 5 Dishes'
+                        : 'View Full Menu (${widget.items.length})',
+                    style: AppText.body(14, color: AppColors.green, weight: FontWeight.w600),
                   ),
                 ),
                 const SizedBox(width: 8),
                 Icon(
-                  _showAllItems
-                      ? Icons.keyboard_arrow_up_rounded
-                      : Icons.arrow_forward_rounded,
+                  _showAllItems ? Icons.keyboard_arrow_up_rounded : Icons.arrow_forward_rounded,
                   size: 18,
                   color: AppColors.goldDark,
                 ),
@@ -422,18 +378,7 @@ class _FilterPill extends StatelessWidget {
         decoration: BoxDecoration(
           color: selected ? AppColors.green : AppColors.cardBg,
           borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: selected ? AppColors.green : AppColors.border,
-          ),
-          boxShadow: selected
-              ? [
-                  BoxShadow(
-                    color: AppColors.green.withValues(alpha: 0.20),
-                    blurRadius: 10,
-                    offset: const Offset(0, 4),
-                  ),
-                ]
-              : null,
+          border: Border.all(color: selected ? AppColors.green : AppColors.border),
         ),
         child: Text(
           label,
@@ -449,8 +394,6 @@ class _FilterPill extends StatelessWidget {
   }
 }
 
-/// Pin-to-pin Mockup 2 Dish Card with 3D mouse tilt, protruding Bestseller seal,
-/// seamless ivory dish surface, and Z-lifted hover animation.
 class _MenuDishCard extends StatelessWidget {
   const _MenuDishCard({
     required this.item,
@@ -460,7 +403,7 @@ class _MenuDishCard extends StatelessWidget {
     required this.onAddToCart,
   });
 
-  final MenuItem item;
+  final MenuItemModel item;
   final bool isFavorite;
   final bool wasJustAdded;
   final VoidCallback onToggleFavorite;
@@ -490,9 +433,8 @@ class _MenuDishCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Studio dish photo that lifts forward in 3D space on hover
                     AspectRatio(
-                      aspectRatio: 0.84,
+                      aspectRatio: 0.86,
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
@@ -507,36 +449,44 @@ class _MenuDishCard extends StatelessWidget {
                                 0.0,
                                 1.0,
                               )
-                              ..rotateZ(isHovering ? -0.025 : 0.0)
+                              ..rotateZ(isHovering ? -0.02 : 0.0)
                               ..scaleByDouble(
-                                isHovering ? 1.065 : 1.0,
-                                isHovering ? 1.065 : 1.0,
+                                isHovering ? 1.06 : 1.0,
+                                isHovering ? 1.06 : 1.0,
                                 1.0,
                                 1.0,
                               ),
-                            child: Image.asset(
-                              item.imageAsset,
+                            child: SafeMediaImage(
+                              url: item.safeImageUrl,
                               fit: BoxFit.cover,
-                              filterQuality: FilterQuality.high,
                             ),
                           ),
-
-                          // Soft bottom blend into exact card ivory #FCF9F2
                           Positioned(
-                            left: 0,
-                            right: 0,
-                            bottom: 0,
-                            height: 30,
-                            child: DecoratedBox(
+                            right: 10,
+                            top: 10,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                               decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    AppColors.cardBg.withValues(alpha: 0.0),
-                                    AppColors.cardBg,
-                                  ],
-                                ),
+                                color: AppColors.cardBg.withValues(alpha: 0.9),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(color: AppColors.border),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.circle,
+                                    size: 8,
+                                    color: item.isVeg
+                                        ? const Color(0xFF2E7D32)
+                                        : const Color(0xFFC62828),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    item.isVeg ? 'Veg' : 'Non-Veg',
+                                    style: AppText.body(9.5, color: AppColors.ink, weight: FontWeight.w600),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -544,46 +494,33 @@ class _MenuDishCard extends StatelessWidget {
                       ),
                     ),
 
-                    // Card typography & action row (Mockup 2)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                       child: Column(
                         children: [
-                          AnimatedContainer(
-                            duration: const Duration(milliseconds: 200),
-                            transform: Matrix4.identity()
-                              ..translateByDouble(
-                                0.0,
-                                isHovering ? -2.0 : 0.0,
-                                0.0,
-                                1.0,
-                              ),
-                            child: Text(
-                              item.shortTitle,
-                              style: AppText.display(
-                                28,
-                                color: AppColors.green,
-                                weight: FontWeight.w500,
-                                height: 1.1,
-                              ),
-                              textAlign: TextAlign.center,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                          Text(
+                            item.name,
+                            style: AppText.display(
+                              22,
+                              color: AppColors.green,
+                              weight: FontWeight.w500,
+                              height: 1.15,
                             ),
+                            textAlign: TextAlign.center,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                           const SizedBox(height: 8),
                           const GoldDiamondDivider(width: 112),
                           const SizedBox(height: 10),
 
                           SizedBox(
-                            height: 38,
+                            height: 36,
                             child: Text(
-                              item.desc,
-                              style: AppText.body(
-                                12,
-                                color: AppColors.body,
-                                height: 1.45,
-                              ),
+                              item.description.isNotEmpty
+                                  ? item.description
+                                  : '${item.category} specialty prepared fresh to order.',
+                              style: AppText.body(12, color: AppColors.body, height: 1.4),
                               textAlign: TextAlign.center,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
@@ -591,50 +528,33 @@ class _MenuDishCard extends StatelessWidget {
                           ),
                           const SizedBox(height: 14),
 
-                          // Rating + Price row
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  const Icon(
-                                    Icons.star_rounded,
-                                    size: 15,
-                                    color: Color(0xFFD8A638),
-                                  ),
+                                  const Icon(Icons.star_rounded, size: 15, color: Color(0xFFD8A638)),
                                   const SizedBox(width: 4),
                                   Text(
                                     item.rating.toStringAsFixed(1),
-                                    style: AppText.body(
-                                      12.5,
-                                      color: AppColors.ink,
-                                      weight: FontWeight.w600,
-                                    ),
+                                    style: AppText.body(12.5, color: AppColors.ink, weight: FontWeight.w600),
                                   ),
                                   const SizedBox(width: 3),
                                   Text(
-                                    '(${item.reviews})',
-                                    style: AppText.body(
-                                      11,
-                                      color: AppColors.muted,
-                                    ),
+                                    '(${item.reviewCount})',
+                                    style: AppText.body(11, color: AppColors.muted),
                                   ),
                                 ],
                               ),
                               Text(
-                                '₹${item.price}',
-                                style: AppText.display(
-                                  20,
-                                  color: AppColors.green,
-                                  weight: FontWeight.w600,
-                                ),
+                                item.formattedPrice,
+                                style: AppText.display(20, color: AppColors.green, weight: FontWeight.w600),
                               ),
                             ],
                           ),
                           const SizedBox(height: 12),
 
-                          // Add to Cart (+) pill + Favorite Heart circle
                           Row(
                             children: [
                               Expanded(
@@ -644,30 +564,21 @@ class _MenuDishCard extends StatelessWidget {
                                   child: AnimatedContainer(
                                     duration: const Duration(milliseconds: 200),
                                     height: 40,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                    ),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10),
                                     decoration: BoxDecoration(
-                                      color: wasJustAdded
-                                          ? AppColors.gold
-                                          : AppColors.green,
+                                      color: wasJustAdded ? AppColors.gold : AppColors.green,
                                       borderRadius: BorderRadius.circular(999),
                                     ),
                                     child: FittedBox(
                                       fit: BoxFit.scaleDown,
                                       child: Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
+                                        mainAxisAlignment: MainAxisAlignment.center,
                                         children: [
                                           Text(
-                                            wasJustAdded
-                                                ? 'Added ✓'
-                                                : 'Add to Cart',
+                                            wasJustAdded ? 'Added ✓' : 'Add to Cart',
                                             style: AppText.body(
                                               12.5,
-                                              color: wasJustAdded
-                                                  ? AppColors.green
-                                                  : Colors.white,
+                                              color: wasJustAdded ? AppColors.green : Colors.white,
                                               weight: FontWeight.w600,
                                             ),
                                           ),
@@ -679,16 +590,10 @@ class _MenuDishCard extends StatelessWidget {
                                               decoration: BoxDecoration(
                                                 shape: BoxShape.circle,
                                                 border: Border.all(
-                                                  color: AppColors.goldLight
-                                                      .withValues(alpha: 0.75),
-                                                  width: 1,
+                                                  color: AppColors.goldLight.withValues(alpha: 0.75),
                                                 ),
                                               ),
-                                              child: const Icon(
-                                                Icons.add_rounded,
-                                                size: 12,
-                                                color: AppColors.goldLight,
-                                              ),
+                                              child: const Icon(Icons.add_rounded, size: 12, color: AppColors.goldLight),
                                             ),
                                           ],
                                         ],
@@ -707,23 +612,15 @@ class _MenuDishCard extends StatelessWidget {
                                   height: 40,
                                   decoration: BoxDecoration(
                                     shape: BoxShape.circle,
-                                    color: isFavorite
-                                        ? const Color(0xFFFFF0F0)
-                                        : AppColors.cream,
+                                    color: isFavorite ? const Color(0xFFFFF0F0) : AppColors.cream,
                                     border: Border.all(
-                                      color: isFavorite
-                                          ? const Color(0xFFD65A5A)
-                                          : AppColors.border,
+                                      color: isFavorite ? const Color(0xFFD65A5A) : AppColors.border,
                                     ),
                                   ),
                                   child: Icon(
-                                    isFavorite
-                                        ? Icons.favorite_rounded
-                                        : Icons.favorite_border_rounded,
+                                    isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
                                     size: 17,
-                                    color: isFavorite
-                                        ? const Color(0xFFC94A4A)
-                                        : AppColors.body,
+                                    color: isFavorite ? const Color(0xFFC94A4A) : AppColors.body,
                                   ),
                                 ),
                               ),
@@ -737,7 +634,6 @@ class _MenuDishCard extends StatelessWidget {
               ),
             ),
 
-            // Protruding circular "Bestseller" seal on Card 1 (pin-to-pin Mockup 2!)
             if (item.isBestseller)
               Positioned(
                 left: 12,
@@ -749,10 +645,7 @@ class _MenuDishCard extends StatelessWidget {
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color: AppColors.cardBg,
-                      border: Border.all(
-                        color: AppColors.border,
-                        width: 1.2,
-                      ),
+                      border: Border.all(color: AppColors.border, width: 1.2),
                       boxShadow: [
                         BoxShadow(
                           color: Colors.black.withValues(alpha: 0.08),
@@ -765,28 +658,16 @@ class _MenuDishCard extends StatelessWidget {
                     child: Container(
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        border: Border.all(
-                          color: AppColors.gold.withValues(alpha: 0.45),
-                          width: 0.9,
-                        ),
+                        border: Border.all(color: AppColors.gold.withValues(alpha: 0.45), width: 0.9),
                       ),
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const Icon(
-                            Icons.eco_outlined,
-                            size: 15,
-                            color: AppColors.gold,
-                          ),
+                          const Icon(Icons.eco_outlined, size: 15, color: AppColors.gold),
                           const SizedBox(height: 2),
                           Text(
                             'Bestseller',
-                            style: AppText.body(
-                              9.5,
-                              color: AppColors.green,
-                              weight: FontWeight.w600,
-                              height: 1.1,
-                            ),
+                            style: AppText.body(9.5, color: AppColors.green, weight: FontWeight.w600, height: 1.1),
                           ),
                         ],
                       ),

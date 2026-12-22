@@ -2,14 +2,10 @@ import 'dart:async';
 import 'dart:js_interop';
 import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
-import 'hero_food_video_data.dart';
+import '../models/backend_models.dart';
 
-/// Hardware-accelerated 3-layer HTML5 drop-build stage for Flutter Web:
-/// 1. Start still (empty vessel) — always visible underneath.
-/// 2. Pre-rendered MP4 build video (`muted playsinline preload="auto"`) — flips
-///    to opacity 1 as soon as playback starts so there is zero black flash.
-/// 3. Finished plate still — flips to opacity 1 on `ended` (with 9s failsafe)
-///    so the dish holds crisply on the finished plate.
+/// Hardware-accelerated 3-layer HTML5 drop-build stage for Flutter Web
+/// driven exclusively by trusted Supabase `hero_animations` records.
 class PlatformDropBuildVideo extends StatefulWidget {
   const PlatformDropBuildVideo({
     super.key,
@@ -20,7 +16,7 @@ class PlatformDropBuildVideo extends StatefulWidget {
     required this.onBuildFinished,
   });
 
-  final DropBuildDish dish;
+  final HeroAnimationModel dish;
   final int replayToken;
   final bool reducedMotion;
   final VoidCallback onCopyReveal;
@@ -115,12 +111,10 @@ class _PlatformDropBuildVideoState extends State<PlatformDropBuildVideo> {
     video.currentTime = 0;
     video.playbackRate = 1.0;
 
-    // 9s failsafe in case network stalls
     _failsafeTimer = Timer(const Duration(seconds: 9), () {
       _finishToEndPlate(gen);
     });
 
-    // Poll currentTime smoothly at ~30Hz to trigger copy reveal at exact beat
     _pollTimer = Timer.periodic(const Duration(milliseconds: 33), (_) {
       if (!mounted || gen != _generation) {
         _cancelTimers();
@@ -135,7 +129,6 @@ class _PlatformDropBuildVideoState extends State<PlatformDropBuildVideo> {
       }
     });
 
-    // Trigger playback immediately (fallback to finished plate if blocked)
     try {
       final promise = video.play();
       promise.toDart.catchError((Object _) {
@@ -169,11 +162,9 @@ class _PlatformDropBuildVideoState extends State<PlatformDropBuildVideo> {
         ..pointerEvents = 'none';
     }
 
-    // Layer 1: Start still (empty vessel)
     final startImg = web.HTMLImageElement()..alt = '';
     styleLayer(startImg, 1);
 
-    // Layer 2: Pre-rendered drop-build MP4 video
     final video = web.HTMLVideoElement()
       ..muted = true
       ..defaultMuted = true
@@ -187,7 +178,6 @@ class _PlatformDropBuildVideoState extends State<PlatformDropBuildVideo> {
       ..opacity = '0'
       ..transition = 'opacity 140ms ease-out';
 
-    // Layer 3: Finished plate still
     final endImg = web.HTMLImageElement()..alt = widget.dish.endPlateAlt;
     styleLayer(endImg, 3);
     endImg.style

@@ -1,19 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import '../data/site_data.dart';
+import '../models/backend_models.dart';
 import '../theme/app_theme.dart';
 import '../widgets/brand_ornaments.dart';
+import '../widgets/safe_media_image.dart';
 
-/// Pin-to-pin Gallery page matching the uploaded Gallery mockup,
-/// with category filtering, 3-row editorial bento photo grid,
-/// interactive lightbox preview, and emerald footer CTA banner.
+/// 100% Supabase-backed Gallery Page (reads live rows from `gallery_items`).
 class GalleryPage extends StatefulWidget {
   const GalleryPage({
     super.key,
+    required this.profile,
+    required this.items,
+    required this.isLoading,
     required this.onReserveTable,
     required this.onViewMenus,
   });
 
+  final RestaurantProfile profile;
+  final List<GalleryItemModel> items;
+  final bool isLoading;
   final VoidCallback onReserveTable;
   final VoidCallback onViewMenus;
 
@@ -24,18 +29,20 @@ class GalleryPage extends StatefulWidget {
 class _GalleryPageState extends State<GalleryPage> {
   String _selectedFilter = 'All';
 
-  static const _filters = <String>[
-    'All',
-    'Food',
-    'Interiors',
-    'Craft',
-    'Moments',
-  ];
+  List<String> get _filters {
+    final cats = <String>{'All'};
+    for (final item in widget.items) {
+      if (item.category.isNotEmpty) cats.add(item.category);
+    }
+    return cats.toList();
+  }
 
-  void _openLightbox(GalleryItem item) {
-    final visible = _selectedFilter == 'All'
-        ? galleryItems
-        : galleryItems.where((g) => g.category == _selectedFilter).toList();
+  List<GalleryItemModel> get _visibleItems => _selectedFilter == 'All'
+      ? widget.items
+      : widget.items.where((g) => g.category == _selectedFilter).toList();
+
+  void _openLightbox(GalleryItemModel item) {
+    final visible = _visibleItems;
     var currentIndex = visible.indexOf(item);
     if (currentIndex < 0) currentIndex = 0;
 
@@ -64,8 +71,8 @@ class _GalleryPageState extends State<GalleryPage> {
                       children: [
                         ConstrainedBox(
                           constraints: const BoxConstraints(maxHeight: 500),
-                          child: Image.asset(
-                            current.asset,
+                          child: SafeMediaImage(
+                            url: current.safeImageUrl,
                             width: double.infinity,
                             fit: BoxFit.cover,
                           ),
@@ -93,7 +100,12 @@ class _GalleryPageState extends State<GalleryPage> {
                               children: [
                                 Text(
                                   current.category.toUpperCase(),
-                                  style: AppText.body(10.5, color: AppColors.goldDark, weight: FontWeight.w700, letterSpacing: 2.2),
+                                  style: AppText.body(
+                                    10.5,
+                                    color: AppColors.goldDark,
+                                    weight: FontWeight.w700,
+                                    letterSpacing: 2.2,
+                                  ),
                                 ),
                                 const SizedBox(height: 3),
                                 Text(current.title, style: AppText.display(22, color: AppColors.green)),
@@ -134,6 +146,7 @@ class _GalleryPageState extends State<GalleryPage> {
     final width = MediaQuery.sizeOf(context).width;
     final isCompact = width < 960;
     final padX = isCompact ? 18.0 : (width > 1360 ? 64.0 : 32.0);
+    final items = _visibleItems;
 
     return Container(
       width: double.infinity,
@@ -148,122 +161,70 @@ class _GalleryPageState extends State<GalleryPage> {
                     children: [
                       _buildLeftHeader(isCompact: true),
                       const SizedBox(height: 22),
-                      _buildFilteredGrid(isCompact: true),
+                      _buildGridOrEmpty(items, isCompact: true),
                     ],
                   )
-                : _buildDesktopEditorialBento(),
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(width: 310, child: _buildLeftHeader(isCompact: false)),
+                      const SizedBox(width: 24),
+                      Expanded(child: _buildGridOrEmpty(items, isCompact: false)),
+                    ],
+                  ),
           ),
-
-          // Full-width dark emerald CTA banner matching bottom of Gallery mockup
-          _buildExperienceBanner(isCompact, padX),
+          _buildExperienceBanner(padX),
         ],
       ),
     );
   }
 
-  Widget _buildDesktopEditorialBento() {
-    if (_selectedFilter != 'All') {
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(width: 290, child: _buildLeftHeader(isCompact: false)),
-          const SizedBox(width: 24),
-          Expanded(child: _buildFilteredGrid(isCompact: false)),
-        ],
+  Widget _buildGridOrEmpty(List<GalleryItemModel> items, {required bool isCompact}) {
+    if (widget.isLoading) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 80),
+        child: Center(child: CircularProgressIndicator(color: AppColors.gold)),
       );
     }
 
-    // Exact 3-row editorial layout from the uploaded Gallery mockup
-    final row1 = galleryItems.where((g) => g.row == 1).toList();
-    final row2 = galleryItems.where((g) => g.row == 2).toList();
-    final row3 = galleryItems.where((g) => g.row == 3).toList();
-
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        const Positioned(
-          left: -18,
-          bottom: 0,
-          child: BotanicalCornerAccent(size: 210, opacity: 0.22),
+    if (items.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(42),
+        decoration: BoxDecoration(
+          color: AppColors.cardBg,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: AppColors.border),
         ),
-        Column(
+        alignment: Alignment.center,
+        child: Text(
+          'No gallery photos found in Supabase `gallery_items` yet.\nRun supabase/security_firewall_and_schema.sql or add photos in Supabase.',
+          style: AppText.body(14, color: AppColors.muted),
+          textAlign: TextAlign.center,
+        ),
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cols = isCompact ? (constraints.maxWidth > 540 ? 2 : 1) : 3;
+        const spacing = 14.0;
+        final tileW = (constraints.maxWidth - spacing * (cols - 1)) / cols;
+        return Wrap(
+          spacing: spacing,
+          runSpacing: spacing,
           children: [
-            // Top section: Left intro + Row 1 (3 bento photos)
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(width: 340, child: _buildLeftHeader(isCompact: false)),
-                const SizedBox(width: 20),
-                Expanded(
-                  child: SizedBox(
-                    height: 270,
-                    child: Row(
-                      children: [
-                        for (var i = 0; i < row1.length; i++) ...[
-                          if (i > 0) const SizedBox(width: 12),
-                          Expanded(
-                            flex: row1[i].flex,
-                            child: _GalleryPhotoTile(
-                              item: row1[i],
-                              onTap: () => _openLightbox(row1[i]),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-
-            // Row 2: Indented left margin + 4 bento photos
-            Padding(
-              padding: const EdgeInsets.only(left: 220),
-              child: SizedBox(
-                height: 220,
-                child: Row(
-                  children: [
-                    for (var i = 0; i < row2.length; i++) ...[
-                      if (i > 0) const SizedBox(width: 12),
-                      Expanded(
-                        flex: row2[i].flex,
-                        child: _GalleryPhotoTile(
-                          item: row2[i],
-                          onTap: () => _openLightbox(row2[i]),
-                        ),
-                      ),
-                    ],
-                  ],
+            for (final item in items)
+              SizedBox(
+                width: tileW,
+                height: 230,
+                child: _GalleryPhotoTile(
+                  item: item,
+                  onTap: () => _openLightbox(item),
                 ),
               ),
-            ),
-            const SizedBox(height: 12),
-
-            // Row 3: Indented left margin + 4 bento photos
-            Padding(
-              padding: const EdgeInsets.only(left: 220),
-              child: SizedBox(
-                height: 195,
-                child: Row(
-                  children: [
-                    for (var i = 0; i < row3.length; i++) ...[
-                      if (i > 0) const SizedBox(width: 12),
-                      Expanded(
-                        flex: row3[i].flex,
-                        child: _GalleryPhotoTile(
-                          item: row3[i],
-                          onTap: () => _openLightbox(row3[i]),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
           ],
-        ),
-      ],
+        );
+      },
     );
   }
 
@@ -313,12 +274,11 @@ class _GalleryPageState extends State<GalleryPage> {
         ),
         const SizedBox(height: 16),
         Text(
-          'A glimpse into our craft, our space and the plates that bring three cuisines together — captured in every detail.',
+          'A glimpse into our craft, our space and the plates that bring three cuisines together — served live from Supabase.',
           style: AppText.body(13.5, color: AppColors.body, height: 1.6),
         ),
         const SizedBox(height: 20),
 
-        // Filter row matching Gallery mockup ("All  Food | Interiors | Craft | Moments")
         Wrap(
           spacing: 6,
           runSpacing: 8,
@@ -334,9 +294,6 @@ class _GalleryPageState extends State<GalleryPage> {
                   decoration: BoxDecoration(
                     color: _selectedFilter == f ? AppColors.green : Colors.transparent,
                     borderRadius: BorderRadius.circular(999),
-                    border: _selectedFilter == f
-                        ? null
-                        : Border.all(color: Colors.transparent),
                   ),
                   child: Text(
                     f,
@@ -355,60 +312,19 @@ class _GalleryPageState extends State<GalleryPage> {
     ).animate().fadeIn(duration: 450.ms);
   }
 
-  Widget _buildFilteredGrid({required bool isCompact}) {
-    final items = _selectedFilter == 'All'
-        ? galleryItems
-        : galleryItems.where((g) => g.category == _selectedFilter).toList();
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final cols = isCompact ? (constraints.maxWidth > 540 ? 2 : 1) : 3;
-        const spacing = 14.0;
-        final tileW = (constraints.maxWidth - spacing * (cols - 1)) / cols;
-        return Wrap(
-          spacing: spacing,
-          runSpacing: spacing,
-          children: [
-            for (final item in items)
-              SizedBox(
-                width: tileW,
-                height: 220,
-                child: _GalleryPhotoTile(
-                  item: item,
-                  onTap: () => _openLightbox(item),
-                ),
-              ),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _buildExperienceBanner(bool isCompact, double padX) {
+  Widget _buildExperienceBanner(double padX) {
     final left = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Wrap(
           children: [
-            Text(
-              'Experience it ',
-              style: AppText.displayItalic(
-                isCompact ? 26 : 34,
-                color: AppColors.goldLight,
-              ),
-            ),
-            Text(
-              'for yourself.',
-              style: AppText.display(
-                isCompact ? 26 : 34,
-                color: Colors.white,
-              ),
-            ),
+            Text('Experience it ', style: AppText.displayItalic(30, color: AppColors.goldLight)),
+            Text('for yourself.', style: AppText.display(30, color: Colors.white)),
           ],
         ),
         const SizedBox(height: 6),
         Text(
-          'Join us in Vijayawada — for lunch, dinner and private moments.',
+          'Join us in ${widget.profile.city} — for lunch, dinner and private moments.',
           style: AppText.body(13, color: const Color(0xFFCBD5C0)),
         ),
       ],
@@ -442,36 +358,6 @@ class _GalleryPageState extends State<GalleryPage> {
       ],
     );
 
-    final meta = Wrap(
-      spacing: 18,
-      runSpacing: 8,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.access_time_rounded, size: 15, color: AppColors.goldLight),
-            const SizedBox(width: 6),
-            Text(
-              'Open Daily\n11 AM – 11 PM',
-              style: AppText.body(11.5, color: const Color(0xFFD6DFD2), height: 1.3),
-            ),
-          ],
-        ),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.location_on_outlined, size: 15, color: AppColors.goldLight),
-            const SizedBox(width: 5),
-            Text(
-              'MG Road,\nVijayawada',
-              style: AppText.body(11.5, color: const Color(0xFFD6DFD2), height: 1.3),
-            ),
-          ],
-        ),
-      ],
-    );
-
     return Container(
       width: double.infinity,
       color: AppColors.greenDeep,
@@ -481,7 +367,7 @@ class _GalleryPageState extends State<GalleryPage> {
         runSpacing: 16,
         alignment: WrapAlignment.spaceBetween,
         crossAxisAlignment: WrapCrossAlignment.center,
-        children: [left, buttons, meta],
+        children: [left, buttons],
       ),
     );
   }
@@ -490,7 +376,7 @@ class _GalleryPageState extends State<GalleryPage> {
 class _GalleryPhotoTile extends StatefulWidget {
   const _GalleryPhotoTile({required this.item, required this.onTap});
 
-  final GalleryItem item;
+  final GalleryItemModel item;
   final VoidCallback onTap;
 
   @override
@@ -530,12 +416,11 @@ class _GalleryPhotoTileState extends State<_GalleryPhotoTile> {
               duration: const Duration(milliseconds: 260),
               curve: Curves.easeOutCubic,
               scale: _hover ? 1.05 : 1.0,
-              child: Image.asset(
-                widget.item.asset,
+              child: SafeMediaImage(
+                url: widget.item.safeImageUrl,
                 fit: BoxFit.cover,
                 width: double.infinity,
                 height: double.infinity,
-                filterQuality: FilterQuality.high,
               ),
             ),
           ),

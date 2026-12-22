@@ -1,22 +1,28 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import '../data/site_data.dart';
+import '../models/backend_models.dart';
 import '../theme/app_theme.dart';
 import '../widgets/brand_ornaments.dart';
+import '../widgets/safe_media_image.dart';
 import '../widgets/tilt_card.dart';
 
-/// Pin-to-pin Menus page matching the uploaded Menus mockup:
-/// Top editorial header + floating chopsticks sushi artwork,
-/// Japanese / Thai / Indo-Chinese tabs, 3x2 dish card grid with (+) cart action,
-/// and bottom highlights bar + "View Full Menu" toggle.
+/// 100% Supabase-backed Menus Page (reads live rows from `menu_items`).
 class MenusPage extends StatefulWidget {
   const MenusPage({
     super.key,
+    required this.profile,
+    required this.items,
+    required this.isLoading,
     required this.onAddDish,
+    required this.onRefresh,
     this.searchQuery = '',
   });
 
-  final ValueChanged<ShowcaseDish> onAddDish;
+  final RestaurantProfile profile;
+  final List<MenuItemModel> items;
+  final bool isLoading;
+  final ValueChanged<MenuItemModel> onAddDish;
+  final VoidCallback onRefresh;
   final String searchQuery;
 
   @override
@@ -24,11 +30,11 @@ class MenusPage extends StatefulWidget {
 }
 
 class _MenusPageState extends State<MenusPage> {
-  String? _selectedCuisine; // null = show all 6 signature dishes (or all 9 if expanded)
+  String _selectedCategory = 'All';
   bool _showAllDishes = false;
   final Set<String> _justAdded = <String>{};
 
-  void _handleAdd(ShowcaseDish dish) {
+  void _handleAdd(MenuItemModel dish) {
     widget.onAddDish(dish);
     setState(() => _justAdded.add(dish.id));
     Future<void>.delayed(const Duration(milliseconds: 900), () {
@@ -37,14 +43,22 @@ class _MenusPageState extends State<MenusPage> {
     });
   }
 
-  List<ShowcaseDish> get _visibleDishes {
-    final q = widget.searchQuery.trim().toLowerCase();
-    Iterable<ShowcaseDish> list = showcaseDishes;
+  List<String> get _categories {
+    final cats = <String>{'All'};
+    for (final d in widget.items) {
+      if (d.category.isNotEmpty) cats.add(d.category);
+    }
+    return cats.toList();
+  }
 
-    if (_selectedCuisine != null) {
-      list = list.where((d) => d.category == _selectedCuisine);
-    } else if (!_showAllDishes && q.isEmpty) {
-      list = list.where((d) => d.isPrimaryGrid);
+  List<MenuItemModel> get _visibleDishes {
+    final q = widget.searchQuery.trim().toLowerCase();
+    Iterable<MenuItemModel> list = widget.items;
+
+    if (_selectedCategory != 'All') {
+      list = list.where(
+        (d) => d.category.toLowerCase() == _selectedCategory.toLowerCase(),
+      );
     }
 
     if (q.isNotEmpty) {
@@ -52,10 +66,15 @@ class _MenusPageState extends State<MenusPage> {
         (d) =>
             d.name.toLowerCase().contains(q) ||
             d.category.toLowerCase().contains(q) ||
-            d.desc.toLowerCase().contains(q),
+            d.description.toLowerCase().contains(q),
       );
     }
-    return list.toList();
+
+    final result = list.toList();
+    if (_selectedCategory == 'All' && !_showAllDishes && q.isEmpty && result.length > 6) {
+      return result.take(6).toList();
+    }
+    return result;
   }
 
   @override
@@ -88,24 +107,42 @@ class _MenusPageState extends State<MenusPage> {
 
           Column(
             children: [
-              // Top Split: Editorial Menu Heading + Floating Chopsticks Sushi Visual
               _buildTopHeader(isCompact, padX),
-
-              // Cuisine Tabs Bar (Japanese | Thai | Indo-Chinese) + Hours
               Padding(
                 padding: EdgeInsets.symmetric(horizontal: padX),
-                child: _buildCuisineBar(isCompact),
+                child: _buildCategoryBar(),
               ),
               const SizedBox(height: 22),
-
-              // 3x2 Dish Card Grid
               Padding(
                 padding: EdgeInsets.symmetric(horizontal: padX),
-                child: _buildDishGrid(dishes, width),
+                child: widget.isLoading
+                    ? const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 64),
+                        child: CircularProgressIndicator(color: AppColors.gold),
+                      )
+                    : dishes.isEmpty
+                        ? Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 48),
+                            child: Column(
+                              children: [
+                                Text(
+                                  widget.items.isEmpty
+                                      ? 'No dishes found in Supabase `menu_items`.'
+                                      : 'No dishes match your search or category.',
+                                  style: AppText.body(14.5, color: AppColors.muted),
+                                ),
+                                const SizedBox(height: 12),
+                                OutlinedButton.icon(
+                                  onPressed: widget.onRefresh,
+                                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                                  label: const Text('Refresh Menu'),
+                                ),
+                              ],
+                            ),
+                          )
+                        : _buildDishGrid(dishes, width),
               ),
               const SizedBox(height: 28),
-
-              // Bottom Feature Highlights + "View Full Menu" CTA
               Padding(
                 padding: EdgeInsets.fromLTRB(padX, 0, padX, 38),
                 child: _buildBottomBar(isCompact),
@@ -124,7 +161,7 @@ class _MenusPageState extends State<MenusPage> {
         Row(
           children: [
             Text(
-              'SRI TABEMASHOU  •  MENU',
+              '${widget.profile.brandName}  •  MENU',
               style: AppText.body(
                 11.5,
                 color: AppColors.goldDark,
@@ -172,7 +209,7 @@ class _MenusPageState extends State<MenusPage> {
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 460),
           child: Text(
-            'A harmonious selection across three great cuisines — crafted with precision, soul and fire, served with grace.',
+            'A harmonious selection fetched live from our kitchen backend — crafted with precision, soul and fire.',
             style: AppText.body(14, color: AppColors.body, height: 1.55),
           ),
         ),
@@ -226,15 +263,36 @@ class _MenusPageState extends State<MenusPage> {
     );
   }
 
-  Widget _buildCuisineBar(bool isCompact) {
+  Widget _buildCategoryBar() {
     final tabs = Wrap(
       spacing: 10,
       runSpacing: 10,
       alignment: WrapAlignment.center,
       children: [
-        _cuisineTab('Japanese', Icons.spa_outlined, activeByDefault: _selectedCuisine == null),
-        _cuisineTab('Thai', Icons.eco_outlined),
-        _cuisineTab('Indo-Chinese', Icons.local_fire_department_outlined),
+        for (final cat in _categories)
+          InkWell(
+            onTap: () => setState(() => _selectedCategory = cat),
+            borderRadius: BorderRadius.circular(999),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 11),
+              decoration: BoxDecoration(
+                color: _selectedCategory == cat ? AppColors.green : AppColors.cardBg,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: _selectedCategory == cat ? AppColors.green : AppColors.border,
+                ),
+              ),
+              child: Text(
+                cat,
+                style: AppText.body(
+                  13.5,
+                  color: _selectedCategory == cat ? Colors.white : AppColors.green,
+                  weight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ),
       ],
     );
 
@@ -244,7 +302,10 @@ class _MenusPageState extends State<MenusPage> {
         const Icon(Icons.access_time_rounded, size: 15, color: AppColors.goldDark),
         const SizedBox(width: 6),
         Text(
-          'Served Daily 11 AM – 11 PM  •  Vijayawada, Andhra Pradesh',
+          [
+            if (widget.profile.openHours.isNotEmpty) widget.profile.openHours,
+            if (widget.profile.city.isNotEmpty) widget.profile.city,
+          ].join('  •  '),
           style: AppText.body(12, color: AppColors.body, weight: FontWeight.w500),
         ),
       ],
@@ -259,52 +320,7 @@ class _MenusPageState extends State<MenusPage> {
     );
   }
 
-  Widget _cuisineTab(String label, IconData icon, {bool activeByDefault = false}) {
-    final selected = _selectedCuisine == label || activeByDefault;
-    return InkWell(
-      onTap: () => setState(() {
-        _selectedCuisine = (_selectedCuisine == label) ? null : label;
-      }),
-      borderRadius: BorderRadius.circular(999),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 11),
-        decoration: BoxDecoration(
-          color: selected ? AppColors.green : AppColors.cardBg,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: selected ? AppColors.green : AppColors.border,
-          ),
-          boxShadow: selected
-              ? [
-                  BoxShadow(
-                    color: AppColors.green.withValues(alpha: 0.20),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
-                  ),
-                ]
-              : null,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 16, color: selected ? AppColors.goldLight : AppColors.goldDark),
-            const SizedBox(width: 8),
-            Text(
-              label,
-              style: AppText.body(
-                13.5,
-                color: selected ? Colors.white : AppColors.green,
-                weight: FontWeight.w500,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDishGrid(List<ShowcaseDish> dishes, double screenWidth) {
+  Widget _buildDishGrid(List<MenuItemModel> dishes, double screenWidth) {
     final cols = screenWidth >= 1040 ? 3 : (screenWidth >= 660 ? 2 : 1);
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -329,7 +345,7 @@ class _MenusPageState extends State<MenusPage> {
     );
   }
 
-  Widget _buildDishCard(ShowcaseDish dish) {
+  Widget _buildDishCard(MenuItemModel dish) {
     final added = _justAdded.contains(dish.id);
     return TiltCard(
       radius: 18,
@@ -347,17 +363,36 @@ class _MenusPageState extends State<MenusPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Wide top dish photo (matching Menus mockup's ~3.5:1 photo strip)
                 AspectRatio(
-                  aspectRatio: 528 / 156,
-                  child: AnimatedScale(
-                    duration: const Duration(milliseconds: 240),
-                    scale: isHovering ? 1.05 : 1.0,
-                    child: Image.asset(
-                      dish.imageAsset,
-                      fit: BoxFit.cover,
-                      filterQuality: FilterQuality.high,
-                    ),
+                  aspectRatio: 528 / 170,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      AnimatedScale(
+                        duration: const Duration(milliseconds: 240),
+                        scale: isHovering ? 1.05 : 1.0,
+                        child: SafeMediaImage(
+                          url: dish.safeImageUrl,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                      if (dish.badge.isNotEmpty)
+                        Positioned(
+                          left: 10,
+                          top: 10,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: AppColors.greenDeep.withValues(alpha: 0.9),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              dish.badge.toUpperCase(),
+                              style: AppText.body(9.5, color: AppColors.goldLight, weight: FontWeight.w700, letterSpacing: 1.3),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
 
@@ -384,7 +419,7 @@ class _MenusPageState extends State<MenusPage> {
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            '₹${dish.price}',
+                            dish.formattedPrice,
                             style: AppText.display(
                               19,
                               color: AppColors.goldDark,
@@ -399,7 +434,9 @@ class _MenusPageState extends State<MenusPage> {
                         children: [
                           Expanded(
                             child: Text(
-                              dish.desc,
+                              dish.description.isNotEmpty
+                                  ? dish.description
+                                  : '${dish.category} dish freshly prepared.',
                               style: AppText.body(12, color: AppColors.body, height: 1.4),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
@@ -462,7 +499,7 @@ class _MenusPageState extends State<MenusPage> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         _bottomFeature(const GoldClocheIcon(size: 26), 'Fresh Ingredients', 'Sourced Daily'),
-        _bottomFeature(const Icon(Icons.eco_outlined, size: 22, color: AppColors.gold), 'Authentic Recipes', 'Japanese • Thai • Indo-Chinese'),
+        _bottomFeature(const Icon(Icons.eco_outlined, size: 22, color: AppColors.gold), 'Authentic Recipes', 'Live Supabase Kitchen'),
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -471,7 +508,7 @@ class _MenusPageState extends State<MenusPage> {
               children: [
                 ...List.generate(5, (_) => const Icon(Icons.star_rounded, size: 15, color: AppColors.gold)),
                 const SizedBox(width: 6),
-                Text('4.9', style: AppText.display(17, color: AppColors.green)),
+                Text(widget.profile.guestRating.toStringAsFixed(1), style: AppText.display(17, color: AppColors.green)),
               ],
             ),
             Text('Rated by Our Guests', style: AppText.body(11, color: AppColors.muted)),
@@ -483,47 +520,48 @@ class _MenusPageState extends State<MenusPage> {
     final cta = Column(
       crossAxisAlignment: isCompact ? CrossAxisAlignment.center : CrossAxisAlignment.end,
       children: [
-        FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: AppColors.green,
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.fromLTRB(26, 13, 14, 13),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(999),
-              side: BorderSide(color: AppColors.gold.withValues(alpha: 0.45)),
+        if (widget.items.length > 6)
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.green,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.fromLTRB(26, 13, 14, 13),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(999),
+                side: BorderSide(color: AppColors.gold.withValues(alpha: 0.45)),
+              ),
+            ),
+            onPressed: () => setState(() {
+              _selectedCategory = 'All';
+              _showAllDishes = !_showAllDishes;
+            }),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  _showAllDishes ? 'Show Top 6' : 'View Full Menu (${widget.items.length})',
+                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
+                ),
+                const SizedBox(width: 12),
+                Container(
+                  width: 22,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: AppColors.goldLight.withValues(alpha: 0.7)),
+                  ),
+                  child: Icon(
+                    _showAllDishes ? Icons.keyboard_arrow_up_rounded : Icons.arrow_forward_rounded,
+                    size: 13,
+                    color: AppColors.goldLight,
+                  ),
+                ),
+              ],
             ),
           ),
-          onPressed: () => setState(() {
-            _selectedCuisine = null;
-            _showAllDishes = !_showAllDishes;
-          }),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                _showAllDishes ? 'Show Signature 6' : 'View Full Menu',
-                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
-              ),
-              const SizedBox(width: 12),
-              Container(
-                width: 22,
-                height: 22,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: AppColors.goldLight.withValues(alpha: 0.7)),
-                ),
-                child: Icon(
-                  _showAllDishes ? Icons.keyboard_arrow_up_rounded : Icons.arrow_forward_rounded,
-                  size: 13,
-                  color: AppColors.goldLight,
-                ),
-              ),
-            ],
-          ),
-        ),
         const SizedBox(height: 6),
         Text(
-          'Prices subject to GST  •  Please inform us of allergies',
+          'Prices verified server-side  •  Please inform us of allergies',
           style: AppText.body(10.5, color: AppColors.muted),
         ),
       ],

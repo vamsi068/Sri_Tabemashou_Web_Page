@@ -1,17 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import '../models/backend_models.dart';
 import '../theme/app_theme.dart';
 import '../widgets/brand_ornaments.dart';
 import '../widgets/parallax_layer.dart';
 
-/// Pin-to-pin About / Our Story page matching the uploaded About mockup.
+/// Backend-driven About / Our Story page powered by Supabase `site_settings`
+/// and `public_restaurant_profile`.
 class AboutPage extends StatefulWidget {
   const AboutPage({
     super.key,
+    required this.profile,
+    required this.dishCount,
     required this.onExploreMenus,
     required this.onGoToGallery,
   });
 
+  final RestaurantProfile profile;
+  final int dishCount;
   final VoidCallback onExploreMenus;
   final VoidCallback onGoToGallery;
 
@@ -96,6 +102,7 @@ class _AboutPageState extends State<AboutPage> {
 
   Widget _buildLeftStory({required bool isCompact}) {
     final hSize = isCompact ? 40.0 : 60.0;
+    final p = widget.profile;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -154,13 +161,14 @@ class _AboutPageState extends State<AboutPage> {
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 500),
           child: Text(
-            'Born in the heart of Vijayawada, Sri Tabemashou began with a simple belief — that the finest dishes are born where cultures meet with respect.\nOur kitchen brings together Japanese precision, Thai soul and Indo-Chinese fire around a single table, where every guest becomes part of the story.',
+            p.aboutStory.isNotEmpty
+                ? p.aboutStory
+                : 'Crafted fresh in ${p.city} — update your brand story in Supabase `site_settings`.',
             style: AppText.body(14, color: AppColors.body, height: 1.65),
           ),
         ),
         const SizedBox(height: 22),
 
-        // 3 Cuisine Pillars row matching About mockup
         Container(
           constraints: const BoxConstraints(maxWidth: 520),
           padding: const EdgeInsets.symmetric(vertical: 14),
@@ -200,7 +208,6 @@ class _AboutPageState extends State<AboutPage> {
         ),
         const SizedBox(height: 20),
 
-        // Chef Signature + CTAs row
         Wrap(
           spacing: 22,
           runSpacing: 14,
@@ -210,11 +217,11 @@ class _AboutPageState extends State<AboutPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Chef Sri',
+                  p.chefName.isNotEmpty ? p.chefName : 'Chef Sri',
                   style: AppText.script(36, color: AppColors.goldDark),
                 ),
                 Text(
-                  'EXECUTIVE CHEF\n& FOUNDER',
+                  p.chefTitle.isNotEmpty ? p.chefTitle : 'EXECUTIVE CHEF & FOUNDER',
                   style: AppText.body(
                     9.5,
                     color: AppColors.body,
@@ -277,7 +284,6 @@ class _AboutPageState extends State<AboutPage> {
         ),
         const SizedBox(height: 22),
 
-        // 4-Column Key Numbers Bar (2018 | 3 | 15+ | 4.9)
         Container(
           constraints: const BoxConstraints(maxWidth: 520),
           padding: const EdgeInsets.symmetric(vertical: 14),
@@ -290,42 +296,60 @@ class _AboutPageState extends State<AboutPage> {
           child: IntrinsicHeight(
             child: Row(
               children: [
-                Expanded(child: _metric('2018', 'Established in\nVijayawada')),
+                Expanded(child: _metric(p.establishedYear, 'Established in\n${p.city}')),
                 Container(width: 1, color: AppColors.border),
-                Expanded(child: _metric('3', 'Cuisines,\nOne Kitchen')),
+                Expanded(
+                  child: _metric(
+                    '${p.cuisines.isNotEmpty ? p.cuisines.length : 3}',
+                    'Cuisines,\nOne Kitchen',
+                  ),
+                ),
                 Container(width: 1, color: AppColors.border),
-                Expanded(child: _metric('15+', 'Signature Dishes')),
+                Expanded(
+                  child: _metric(
+                    widget.dishCount > 0 ? '${widget.dishCount}+' : 'Live',
+                    'Signature Dishes',
+                  ),
+                ),
                 Container(width: 1, color: AppColors.border),
-                Expanded(child: _metric('4.9', 'Rated by Our Guests', stars: true)),
+                Expanded(
+                  child: _metric(
+                    p.guestRating.toStringAsFixed(1),
+                    'Rated by Our Guests',
+                    stars: true,
+                  ),
+                ),
               ],
             ),
           ),
         ),
         const SizedBox(height: 16),
 
-        // Bottom hours & location
         Wrap(
           spacing: 16,
           runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.location_on_outlined, size: 15, color: AppColors.goldDark),
-                const SizedBox(width: 5),
-                Text('Vijayawada, Andhra Pradesh', style: AppText.body(12.5, color: AppColors.green, weight: FontWeight.w500)),
-              ],
-            ),
-            if (!isCompact) Container(width: 1, height: 13, color: AppColors.border),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.access_time_rounded, size: 15, color: AppColors.goldDark),
-                const SizedBox(width: 6),
-                Text('Open Daily  11 AM – 11 PM', style: AppText.body(12.5, color: AppColors.green, weight: FontWeight.w500)),
-              ],
-            ),
+            if (p.address.isNotEmpty)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.location_on_outlined, size: 15, color: AppColors.goldDark),
+                  const SizedBox(width: 5),
+                  Text(p.address, style: AppText.body(12.5, color: AppColors.green, weight: FontWeight.w500)),
+                ],
+              ),
+            if (!isCompact && p.address.isNotEmpty && p.openHours.isNotEmpty)
+              Container(width: 1, height: 13, color: AppColors.border),
+            if (p.openHours.isNotEmpty)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.access_time_rounded, size: 15, color: AppColors.goldDark),
+                  const SizedBox(width: 6),
+                  Text(p.openHours, style: AppText.body(12.5, color: AppColors.green, weight: FontWeight.w500)),
+                ],
+              ),
           ],
         ),
       ],

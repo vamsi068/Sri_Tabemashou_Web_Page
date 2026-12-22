@@ -1,14 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import '../core/security_guard.dart';
+import '../state/storefront_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/brand_ornaments.dart';
 
-/// Pin-to-pin Contact & Reserve Your Table page matching the uploaded Contact mockup:
-/// Full interactive reservation form (Name, Phone, Email, Date, Time, Guests, Occasion, Requests),
-/// 4 emerald-badge contact info rows, interactive zoomable Vijayawada location map card,
-/// and Follow Us + stats footer strip.
+/// 100% Supabase-backed Contact & Table Reservation page:
+/// Displays live restaurant contact details from Supabase and writes
+/// validated reservations directly to `table_reservations` (write-only RLS + WAF).
 class ContactPage extends StatefulWidget {
-  const ContactPage({super.key});
+  const ContactPage({super.key, required this.controller});
+
+  final StorefrontController controller;
 
   @override
   State<ContactPage> createState() => _ContactPageState();
@@ -25,6 +28,7 @@ class _ContactPageState extends State<ContactPage> {
   String _selectedGuests = '2 Guests';
   String _selectedOccasion = 'Birthday';
   double _mapZoom = 1.0;
+  bool _submitting = false;
 
   @override
   void dispose() {
@@ -46,13 +50,16 @@ class _ContactPageState extends State<ContactPage> {
     if (picked != null) setState(() => _selectedDate = picked);
   }
 
-  void _confirmReservation() {
-    final name = _nameCtrl.text.trim();
-    final phone = _phoneCtrl.text.trim();
-    if (name.isEmpty || phone.isEmpty) {
+  Future<void> _confirmReservation() async {
+    final nameErr = SecurityGuard.validateName(_nameCtrl.text);
+    final phoneErr = SecurityGuard.validatePhone(_phoneCtrl.text);
+    final emailErr = SecurityGuard.validateEmail(_emailCtrl.text);
+    final firstErr = nameErr ?? phoneErr ?? emailErr;
+
+    if (firstErr != null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please enter your Full Name and Phone Number.'),
+        SnackBar(
+          content: Text(firstErr),
           backgroundColor: AppColors.green,
           behavior: SnackBarBehavior.floating,
         ),
@@ -60,44 +67,69 @@ class _ContactPageState extends State<ContactPage> {
       return;
     }
 
-    final dateLabel = _selectedDate == null
-        ? 'Today'
-        : '${_selectedDate!.day}/${_selectedDate!.month}/${_selectedDate!.year}';
+    final date = _selectedDate ?? DateTime.now();
+    setState(() => _submitting = true);
 
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.cream,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-          side: const BorderSide(color: AppColors.border),
-        ),
-        title: Row(
-          children: [
-            const Icon(Icons.check_circle_rounded, color: AppColors.green),
-            const SizedBox(width: 10),
-            Text('Table Request Confirmed', style: AppText.display(22)),
+    try {
+      await widget.controller.submitTableReservation(
+        fullName: _nameCtrl.text,
+        phone: _phoneCtrl.text,
+        email: _emailCtrl.text,
+        date: date,
+        time: _selectedTime,
+        guests: _selectedGuests,
+        occasion: _selectedOccasion,
+        specialRequests: _requestsCtrl.text,
+      );
+
+      if (!mounted) return;
+      final dateLabel = '${date.day}/${date.month}/${date.year}';
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppColors.cream,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+            side: const BorderSide(color: AppColors.border),
+          ),
+          title: Row(
+            children: [
+              const Icon(Icons.check_circle_rounded, color: AppColors.green),
+              const SizedBox(width: 10),
+              Text('Reservation Saved', style: AppText.display(22)),
+            ],
+          ),
+          content: Text(
+            'Thank you! Your table request for $_selectedGuests on $dateLabel at $_selectedTime has been securely recorded. Our team will confirm within 30 minutes.',
+            style: AppText.body(14),
+          ),
+          actions: [
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: AppColors.green),
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _nameCtrl.clear();
+                _phoneCtrl.clear();
+                _emailCtrl.clear();
+                _requestsCtrl.clear();
+              },
+              child: const Text('Done'),
+            ),
           ],
         ),
-        content: Text(
-          'Thank you, $name! Your table for $_selectedGuests on $dateLabel at $_selectedTime has been requested. Our Vijayawada host team will confirm at $phone within 30 minutes.',
-          style: AppText.body(14),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString()),
+          backgroundColor: const Color(0xFF8B2E2E),
+          behavior: SnackBarBehavior.floating,
         ),
-        actions: [
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.green),
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              _nameCtrl.clear();
-              _phoneCtrl.clear();
-              _emailCtrl.clear();
-              _requestsCtrl.clear();
-            },
-            child: const Text('Done'),
-          ),
-        ],
-      ),
-    );
+      );
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
   }
 
   @override
@@ -133,7 +165,7 @@ class _ContactPageState extends State<ContactPage> {
                     children: [
                       _buildLeftReservationColumn(isCompact: true),
                       const SizedBox(height: 30),
-                      _buildRightInfoAndMap(isCompact: true),
+                      _buildRightInfoAndMap(),
                     ],
                   )
                 else
@@ -147,12 +179,12 @@ class _ContactPageState extends State<ContactPage> {
                       const SizedBox(width: 44),
                       Expanded(
                         flex: 9,
-                        child: _buildRightInfoAndMap(isCompact: false),
+                        child: _buildRightInfoAndMap(),
                       ),
                     ],
                   ),
                 const SizedBox(height: 30),
-                _buildBottomTrustAndSocials(isCompact),
+                _buildBottomTrustAndSocials(),
               ],
             ),
           ),
@@ -162,6 +194,7 @@ class _ContactPageState extends State<ContactPage> {
   }
 
   Widget _buildLeftReservationColumn({required bool isCompact}) {
+    final p = widget.controller.profile;
     final dateStr = _selectedDate == null
         ? 'Select date'
         : '${_selectedDate!.day}/${_selectedDate!.month}/${_selectedDate!.year}';
@@ -174,7 +207,7 @@ class _ContactPageState extends State<ContactPage> {
             Container(width: 22, height: 1, color: AppColors.gold),
             const SizedBox(width: 10),
             Text(
-              'SRI TABEMASHOU  •  CONTACT',
+              '${p.brandName}  •  CONTACT',
               style: AppText.body(
                 11,
                 color: AppColors.goldDark,
@@ -226,7 +259,6 @@ class _ContactPageState extends State<ContactPage> {
         ),
         const SizedBox(height: 22),
 
-        // Elevated Reservation Form Card matching Contact mockup
         Container(
           padding: EdgeInsets.all(isCompact ? 18 : 24),
           decoration: BoxDecoration(
@@ -244,7 +276,6 @@ class _ContactPageState extends State<ContactPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Row 1: Full Name + Phone Number
               if (isCompact) ...[
                 _boxedField('Full Name *', Icons.person_outline_rounded, 'Your name', _nameCtrl),
                 const SizedBox(height: 12),
@@ -252,22 +283,16 @@ class _ContactPageState extends State<ContactPage> {
               ] else
                 Row(
                   children: [
-                    Expanded(
-                      child: _boxedField('Full Name *', Icons.person_outline_rounded, 'Your name', _nameCtrl),
-                    ),
+                    Expanded(child: _boxedField('Full Name *', Icons.person_outline_rounded, 'Your name', _nameCtrl)),
                     const SizedBox(width: 14),
-                    Expanded(
-                      child: _boxedField('Phone Number *', Icons.phone_outlined, '+91 •• ••• •••••', _phoneCtrl, keyboardType: TextInputType.phone),
-                    ),
+                    Expanded(child: _boxedField('Phone Number *', Icons.phone_outlined, '+91 •• ••• •••••', _phoneCtrl, keyboardType: TextInputType.phone)),
                   ],
                 ),
               const SizedBox(height: 12),
 
-              // Row 2: Email Address
-              _boxedField('Email Address *', Icons.mail_outline_rounded, 'you@example.com', _emailCtrl, keyboardType: TextInputType.emailAddress),
+              _boxedField('Email Address (Optional)', Icons.mail_outline_rounded, 'you@example.com', _emailCtrl, keyboardType: TextInputType.emailAddress),
               const SizedBox(height: 12),
 
-              // Row 3: Date | Time | Guests
               if (isCompact) ...[
                 _datePickerField(dateStr),
                 const SizedBox(height: 12),
@@ -286,7 +311,6 @@ class _ContactPageState extends State<ContactPage> {
                 ),
               const SizedBox(height: 12),
 
-              // Row 4: Occasion
               _fieldContainer(
                 label: 'Occasion (Optional)',
                 child: DropdownButtonHideUnderline(
@@ -310,7 +334,6 @@ class _ContactPageState extends State<ContactPage> {
               ),
               const SizedBox(height: 12),
 
-              // Row 5: Special Requests
               _fieldContainer(
                 label: 'Special Requests (Optional)',
                 child: TextField(
@@ -328,7 +351,6 @@ class _ContactPageState extends State<ContactPage> {
               ),
               const SizedBox(height: 18),
 
-              // Confirm CTA + Instant confirmation badge
               Wrap(
                 spacing: 16,
                 runSpacing: 12,
@@ -344,23 +366,29 @@ class _ContactPageState extends State<ContactPage> {
                         side: BorderSide(color: AppColors.gold.withValues(alpha: 0.45)),
                       ),
                     ),
-                    onPressed: _confirmReservation,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text('Confirm Reservation', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
-                        const SizedBox(width: 10),
-                        Container(
-                          width: 22,
-                          height: 22,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(color: AppColors.goldLight.withValues(alpha: 0.7)),
+                    onPressed: _submitting ? null : _confirmReservation,
+                    child: _submitting
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text('Confirm Reservation', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                              const SizedBox(width: 10),
+                              Container(
+                                width: 22,
+                                height: 22,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: AppColors.goldLight.withValues(alpha: 0.7)),
+                                ),
+                                child: const Icon(Icons.arrow_forward_rounded, size: 12, color: AppColors.goldLight),
+                              ),
+                            ],
                           ),
-                          child: const Icon(Icons.arrow_forward_rounded, size: 12, color: AppColors.goldLight),
-                        ),
-                      ],
-                    ),
                   ),
                   Row(
                     mainAxisSize: MainAxisSize.min,
@@ -368,7 +396,7 @@ class _ContactPageState extends State<ContactPage> {
                       const Icon(Icons.verified_user_outlined, size: 16, color: AppColors.goldDark),
                       const SizedBox(width: 6),
                       Text(
-                        'Instant confirmation  •  No advance payment required',
+                        'Encrypted HTTPS  •  Write-Only RLS Firewall',
                         style: AppText.body(11.5, color: AppColors.body),
                       ),
                     ],
@@ -520,38 +548,44 @@ class _ContactPageState extends State<ContactPage> {
     );
   }
 
-  Widget _buildRightInfoAndMap({required bool isCompact}) {
+  Widget _buildRightInfoAndMap() {
+    final p = widget.controller.profile;
+    final phones = [
+      if (p.phonePrimary.isNotEmpty) p.phonePrimary,
+      if (p.phoneSecondary.isNotEmpty) p.phoneSecondary,
+    ].join('\n');
+    final emails = [
+      if (p.emailReservations.isNotEmpty) p.emailReservations,
+      if (p.emailGeneral.isNotEmpty) p.emailGeneral,
+    ].join('\n');
+    final hours = [
+      if (p.openHours.isNotEmpty) p.openHours,
+      if (p.lastOrderNote.isNotEmpty) p.lastOrderNote,
+    ].join('\n');
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _contactRow(
           Icons.location_on_outlined,
           'Visit Us',
-          'MG Road, Benz Circle, Vijayawada, AP 520010',
+          p.address.isNotEmpty ? p.address : p.city,
           actionText: 'Get Directions  →',
         ),
-        const SizedBox(height: 18),
-        _contactRow(
-          Icons.call_outlined,
-          'Call Us',
-          '+91 866 245 6789\n+91 98480 12345',
-        ),
-        const SizedBox(height: 18),
-        _contactRow(
-          Icons.mail_outline_rounded,
-          'Email Us',
-          'reserve@sritabemashou.com\nhello@sritabemashou.com',
-        ),
-        const SizedBox(height: 18),
-        _contactRow(
-          Icons.access_time_rounded,
-          'Opening Hours',
-          'Open Daily  •  11 AM – 11 PM\nKitchen last order 10:30 PM',
-        ),
+        if (phones.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          _contactRow(Icons.call_outlined, 'Call Us', phones),
+        ],
+        if (emails.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          _contactRow(Icons.mail_outline_rounded, 'Email Us', emails),
+        ],
+        if (hours.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          _contactRow(Icons.access_time_rounded, 'Opening Hours', hours),
+        ],
         const SizedBox(height: 24),
-
-        // Interactive Stylized Vijayawada Location Map Card matching Contact mockup
-        _buildInteractiveMapCard(),
+        _buildInteractiveMapCard(p),
       ],
     ).animate().fadeIn(delay: 120.ms, duration: 480.ms);
   }
@@ -582,13 +616,8 @@ class _ContactPageState extends State<ContactPage> {
                 const SizedBox(height: 4),
                 Container(
                   padding: const EdgeInsets.only(bottom: 2),
-                  decoration: const BoxDecoration(
-                    border: Border(bottom: BorderSide(color: AppColors.gold)),
-                  ),
-                  child: Text(
-                    actionText,
-                    style: AppText.body(12.5, color: AppColors.green, weight: FontWeight.w600),
-                  ),
+                  decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.gold))),
+                  child: Text(actionText, style: AppText.body(12.5, color: AppColors.green, weight: FontWeight.w600)),
                 ),
               ],
             ],
@@ -598,7 +627,10 @@ class _ContactPageState extends State<ContactPage> {
     );
   }
 
-  Widget _buildInteractiveMapCard() {
+  Widget _buildInteractiveMapCard(dynamic profile) {
+    final cityLabel = (profile.city as String).isNotEmpty ? profile.city as String : 'Vijayawada';
+    final addressLabel = (profile.address as String).isNotEmpty ? profile.address as String : cityLabel;
+
     return Container(
       height: 250,
       width: double.infinity,
@@ -617,7 +649,6 @@ class _ContactPageState extends State<ContactPage> {
         borderRadius: BorderRadius.circular(19),
         child: Stack(
           children: [
-            // Zoomable illustrated map canvas
             Positioned.fill(
               child: AnimatedScale(
                 duration: const Duration(milliseconds: 220),
@@ -625,29 +656,14 @@ class _ContactPageState extends State<ContactPage> {
                 child: CustomPaint(painter: _VijayawadaMapPainter()),
               ),
             ),
-
-            // Road labels
-            Positioned(
-              left: 22,
-              top: 48,
-              child: Transform.rotate(
-                angle: 0.42,
-                child: Text(
-                  'MG Road (Bandar Rd)',
-                  style: AppText.body(10.5, color: AppColors.greenDeep, weight: FontWeight.w600),
-                ),
-              ),
-            ),
             Positioned(
               right: 26,
               bottom: 36,
               child: Text(
-                'Benz Circle  •  Vijayawada',
+                cityLabel,
                 style: AppText.body(10.5, color: AppColors.greenDeep, weight: FontWeight.w600),
               ),
             ),
-
-            // Center Sri Tabemashou Emerald Lotus Pin
             Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -677,15 +693,13 @@ class _ContactPageState extends State<ContactPage> {
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
-                      'Sri Tabemashou',
-                      style: AppText.display(15, color: AppColors.green, weight: FontWeight.w600),
+                      profile.brandName as String,
+                      style: AppText.display(14, color: AppColors.green, weight: FontWeight.w600),
                     ),
                   ),
                 ],
               ),
             ),
-
-            // + / - interactive zoom controls (top-right)
             Positioned(
               right: 12,
               top: 12,
@@ -716,8 +730,6 @@ class _ContactPageState extends State<ContactPage> {
                 ),
               ),
             ),
-
-            // Bottom-left "Open in Google Maps" pill button
             Positioned(
               left: 14,
               bottom: 14,
@@ -730,8 +742,8 @@ class _ContactPageState extends State<ContactPage> {
                 ),
                 onPressed: () {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Location: Sri Tabemashou, MG Road, Vijayawada, Andhra Pradesh'),
+                    SnackBar(
+                      content: Text('Location: $addressLabel'),
                       backgroundColor: AppColors.green,
                       behavior: SnackBarBehavior.floating,
                     ),
@@ -747,7 +759,8 @@ class _ContactPageState extends State<ContactPage> {
     );
   }
 
-  Widget _buildBottomTrustAndSocials(bool isCompact) {
+  Widget _buildBottomTrustAndSocials() {
+    final p = widget.controller.profile;
     final trust = Wrap(
       spacing: 24,
       runSpacing: 14,
@@ -767,24 +780,10 @@ class _ContactPageState extends State<ContactPage> {
             ),
           ],
         ),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.eco_outlined, size: 22, color: AppColors.gold),
-            const SizedBox(width: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Fresh Ingredients', style: AppText.body(12.5, color: AppColors.green, weight: FontWeight.w600, height: 1.2)),
-                Text('Sourced Daily', style: AppText.body(10.5, color: AppColors.muted, height: 1.2)),
-              ],
-            ),
-          ],
-        ),
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('4.9 Rated by Our Guests', style: AppText.body(12.5, color: AppColors.green, weight: FontWeight.w600, height: 1.2)),
+            Text('${p.guestRating.toStringAsFixed(1)} Rated by Our Guests', style: AppText.body(12.5, color: AppColors.green, weight: FontWeight.w600, height: 1.2)),
             Row(
               mainAxisSize: MainAxisSize.min,
               children: List.generate(5, (_) => const Icon(Icons.star_rounded, size: 12, color: AppColors.gold)),
@@ -803,14 +802,13 @@ class _ContactPageState extends State<ContactPage> {
         Container(width: 24, height: 1, color: AppColors.gold),
         _socialCircle(Icons.camera_alt_outlined),
         _socialCircle(Icons.facebook_rounded),
-        _socialCircle(Icons.music_note_rounded),
         _socialCircle(Icons.chat_bubble_outline_rounded),
         const SizedBox(width: 10),
         Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            Text('SRI TABEMASHOU', style: AppText.display(13, color: AppColors.green)),
-            Text('— EST. 2018 —', style: AppText.body(9, color: AppColors.goldDark, letterSpacing: 1.6)),
+            Text(p.brandName, style: AppText.display(13, color: AppColors.green)),
+            Text('— EST. ${p.establishedYear} —', style: AppText.body(9, color: AppColors.goldDark, letterSpacing: 1.6)),
           ],
         ),
       ],
@@ -849,13 +847,7 @@ class _ContactPageState extends State<ContactPage> {
 class _VijayawadaMapPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
-    // Warm parchment map ground
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()..color = const Color(0xFFF0E9DC),
-    );
-
-    // Subtle botanical green park zone (bottom-left)
+    canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFFF0E9DC));
     final park = Path()
       ..moveTo(0, size.height * 0.52)
       ..quadraticBezierTo(size.width * 0.35, size.height * 0.65, size.width * 0.65, size.height)
@@ -863,7 +855,6 @@ class _VijayawadaMapPainter extends CustomPainter {
       ..close();
     canvas.drawPath(park, Paint()..color = const Color(0xFFD5E1C8));
 
-    // Subtle Krishna canal water ribbon
     final river = Path()
       ..moveTo(0, size.height * 0.66)
       ..quadraticBezierTo(size.width * 0.32, size.height * 0.72, size.width * 0.56, size.height);
@@ -875,26 +866,18 @@ class _VijayawadaMapPainter extends CustomPainter {
         ..strokeWidth = 14,
     );
 
-    // City street blocks
     final blockPaint = Paint()..color = const Color(0xFFE7DEC9);
     for (var i = 0; i < 6; i++) {
       canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(size.width * (0.06 + i * 0.16), size.height * 0.10, 48, 34),
-          const Radius.circular(4),
-        ),
+        RRect.fromRectAndRadius(Rect.fromLTWH(size.width * (0.06 + i * 0.16), size.height * 0.10, 48, 34), const Radius.circular(4)),
         blockPaint,
       );
       canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(size.width * (0.12 + i * 0.15), size.height * 0.32, 52, 32),
-          const Radius.circular(4),
-        ),
+        RRect.fromRectAndRadius(Rect.fromLTWH(size.width * (0.12 + i * 0.15), size.height * 0.32, 52, 32), const Radius.circular(4)),
         blockPaint,
       );
     }
 
-    // Major diagonal avenues
     final roadBorder = Paint()
       ..color = const Color(0xFFD8CEB8)
       ..style = PaintingStyle.stroke
@@ -904,17 +887,11 @@ class _VijayawadaMapPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 10;
 
-    final ave1 = Path()
-      ..moveTo(0, size.height * 0.22)
-      ..lineTo(size.width, size.height * 0.84);
-    final ave2 = Path()
-      ..moveTo(size.width * 0.82, 0)
-      ..lineTo(size.width * 0.68, size.height);
-    final ave3 = Path()
-      ..moveTo(size.width * 0.28, 0)
-      ..lineTo(size.width * 0.08, size.height);
-
-    for (final p in [ave1, ave2, ave3]) {
+    for (final p in [
+      Path()..moveTo(0, size.height * 0.22)..lineTo(size.width, size.height * 0.84),
+      Path()..moveTo(size.width * 0.82, 0)..lineTo(size.width * 0.68, size.height),
+      Path()..moveTo(size.width * 0.28, 0)..lineTo(size.width * 0.08, size.height),
+    ]) {
       canvas.drawPath(p, roadBorder);
       canvas.drawPath(p, roadFill);
     }
