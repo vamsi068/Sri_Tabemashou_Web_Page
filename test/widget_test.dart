@@ -210,7 +210,14 @@ void main() {
     await tester.pumpWidget(TabemashouApp(controller: controller));
     await settleFrames();
 
+    void expectSharedHeaderAndFooter() {
+      expect(find.text('SRI TABEMASHOU'), findsAtLeastNWidgets(2));
+      expect(find.text('Explore'), findsOneWidget);
+      expect(find.text('Visit'), findsOneWidget);
+    }
+
     // 1. Home page loaded live from Supabase
+    expectSharedHeaderAndFooter();
     expect(find.text('The Stone Bowl'), findsOneWidget);
     expect(find.text('Veg Noodles'), findsOneWidget);
     expect(find.text('Salmon Sushi'), findsOneWidget);
@@ -218,27 +225,32 @@ void main() {
     // 2. About page
     await tester.tap(find.text('About').first);
     await settleFrames();
+    expectSharedHeaderAndFooter();
     expect(find.text('Our Story'), findsOneWidget);
     expect(find.text('Chef Sri'), findsOneWidget);
 
     // 3. Menus page
     await tester.tap(find.text('Menus').first);
     await settleFrames();
+    expectSharedHeaderAndFooter();
     expect(find.text('Veg Noodles'), findsOneWidget);
 
     // 4. Gallery page
     await tester.tap(find.text('Gallery').first);
     await settleFrames();
+    expectSharedHeaderAndFooter();
     expect(find.text('Moments and'), findsOneWidget);
 
     // 5. Private Dining page
     await tester.tap(find.text('Private Dining').first);
     await settleFrames();
+    expectSharedHeaderAndFooter();
     expect(find.text('MOST LOVED'), findsOneWidget);
 
     // 6. Contact / Reservation submission to Supabase
     await tester.tap(find.text('Contact').first);
     await settleFrames();
+    expectSharedHeaderAndFooter();
     expect(find.text('Reserve Your '), findsOneWidget);
     await controller.submitTableReservation(
       fullName: 'Vamsi',

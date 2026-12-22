@@ -221,14 +221,19 @@ class _HomePageState extends State<HomePage> {
               Expanded(
                 child: SingleChildScrollView(
                   controller: _scrollController,
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 280),
-                    switchInCurve: Curves.easeOutCubic,
-                    switchOutCurve: Curves.easeInCubic,
-                    child: KeyedSubtree(
-                      key: ValueKey(_activeTab),
-                      child: _buildActivePage(isCompact),
-                    ),
+                  child: Column(
+                    children: [
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 280),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        child: KeyedSubtree(
+                          key: ValueKey(_activeTab),
+                          child: _buildActivePage(),
+                        ),
+                      ),
+                      _buildFooter(isCompact),
+                    ],
                   ),
                 ),
               ),
@@ -266,7 +271,7 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _buildActivePage(bool isCompact) {
+  Widget _buildActivePage() {
     switch (_activeTab) {
       case AppTab.home:
         return Column(
@@ -285,34 +290,23 @@ class _HomePageState extends State<HomePage> {
               onAddToCart: _storefront.addToCart,
               onRefresh: _storefront.loadAll,
             ),
-            _buildFooter(isCompact),
           ],
         );
       case AppTab.about:
-        return Column(
-          children: [
-            AboutPage(
-              profile: _storefront.profile,
-              dishCount: _storefront.menuItems.length,
-              onExploreMenus: () => _navigateTo(AppTab.menus),
-              onGoToGallery: () => _navigateTo(AppTab.gallery),
-            ),
-            _buildFooter(isCompact),
-          ],
+        return AboutPage(
+          profile: _storefront.profile,
+          dishCount: _storefront.menuItems.length,
+          onExploreMenus: () => _navigateTo(AppTab.menus),
+          onGoToGallery: () => _navigateTo(AppTab.gallery),
         );
       case AppTab.menus:
-        return Column(
-          children: [
-            MenusPage(
-              profile: _storefront.profile,
-              items: _storefront.menuItems,
-              isLoading: _storefront.isLoading,
-              searchQuery: _searchQuery,
-              onAddDish: _storefront.addToCart,
-              onRefresh: _storefront.loadAll,
-            ),
-            _buildFooter(isCompact),
-          ],
+        return MenusPage(
+          profile: _storefront.profile,
+          items: _storefront.menuItems,
+          isLoading: _storefront.isLoading,
+          searchQuery: _searchQuery,
+          onAddDish: _storefront.addToCart,
+          onRefresh: _storefront.loadAll,
         );
       case AppTab.gallery:
         return GalleryPage(
@@ -323,12 +317,7 @@ class _HomePageState extends State<HomePage> {
           onViewMenus: () => _navigateTo(AppTab.menus),
         );
       case AppTab.privateDining:
-        return Column(
-          children: [
-            PrivateDiningPage(controller: _storefront),
-            _buildFooter(isCompact),
-          ],
-        );
+        return PrivateDiningPage(controller: _storefront);
       case AppTab.contact:
         return ContactPage(controller: _storefront);
     }
@@ -620,7 +609,15 @@ class _HomePageState extends State<HomePage> {
     final p = _storefront.profile;
     return Container(
       width: double.infinity,
-      color: AppColors.greenDeep,
+      decoration: BoxDecoration(
+        color: AppColors.greenDeep,
+        border: Border(
+          top: BorderSide(
+            color: AppColors.gold.withValues(alpha: 0.30),
+            width: 1,
+          ),
+        ),
+      ),
       padding: EdgeInsets.symmetric(
         horizontal: isCompact ? 24 : 56,
         vertical: 38,
