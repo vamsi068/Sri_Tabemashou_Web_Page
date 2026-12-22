@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../models/backend_models.dart';
 import '../theme/app_theme.dart';
@@ -5,18 +6,23 @@ import 'hero_food_video_stub.dart'
     if (dart.library.js_interop) 'hero_food_video_web.dart';
 
 /// Interactive Hero Drop-Build Food Video Stage powered 100% by Supabase
-/// `hero_animations` records (zero hardcoded video URLs).
+/// `hero_animations` records.
+///
+/// Plays each dish's drop-build video, holds briefly on the finished plate,
+/// and automatically advances to the next dish in a continuous loop.
 class HeroFoodAnimation extends StatefulWidget {
   const HeroFoodAnimation({
     super.key,
     required this.isCompact,
     required this.animations,
     required this.isLoading,
+    this.autoAdvanceDelay = const Duration(milliseconds: 1800),
   });
 
   final bool isCompact;
   final List<HeroAnimationModel> animations;
   final bool isLoading;
+  final Duration autoAdvanceDelay;
 
   @override
   State<HeroFoodAnimation> createState() => _HeroFoodAnimationState();
@@ -27,8 +33,32 @@ class _HeroFoodAnimationState extends State<HeroFoodAnimation> {
   int _replayToken = 0;
   bool _copyShown = false;
   bool _isFinished = false;
+  Timer? _autoAdvanceTimer;
+
+  @override
+  void dispose() {
+    _autoAdvanceTimer?.cancel();
+    super.dispose();
+  }
+
+  void _cancelAutoAdvance() {
+    _autoAdvanceTimer?.cancel();
+    _autoAdvanceTimer = null;
+  }
+
+  void _scheduleAutoAdvance() {
+    _cancelAutoAdvance();
+    if (!mounted || widget.animations.length <= 1) return;
+    if (MediaQuery.disableAnimationsOf(context)) return;
+
+    _autoAdvanceTimer = Timer(widget.autoAdvanceDelay, () {
+      if (!mounted || widget.animations.length <= 1) return;
+      _selectDish((_activeIndex + 1) % widget.animations.length);
+    });
+  }
 
   void _selectDish(int index) {
+    _cancelAutoAdvance();
     if (index == _activeIndex) {
       _replay();
       return;
@@ -41,6 +71,7 @@ class _HeroFoodAnimationState extends State<HeroFoodAnimation> {
   }
 
   void _replay() {
+    _cancelAutoAdvance();
     setState(() {
       _replayToken++;
       _copyShown = false;
@@ -63,12 +94,12 @@ class _HeroFoodAnimationState extends State<HeroFoodAnimation> {
     return Padding(
       padding: EdgeInsets.fromLTRB(
         widget.isCompact ? 0 : 12,
-        widget.isCompact ? 4 : 20,
+        widget.isCompact ? 4 : 16,
         widget.isCompact ? 0 : 36,
-        widget.isCompact ? 8 : 24,
+        widget.isCompact ? 8 : 20,
       ),
       child: AspectRatio(
-        aspectRatio: widget.isCompact ? 1.15 : 1.18,
+        aspectRatio: widget.isCompact ? 1.15 : 1.32,
         child: Container(
           decoration: BoxDecoration(
             color: const Color(0xFF0C0B0B),
@@ -147,9 +178,11 @@ class _HeroFoodAnimationState extends State<HeroFoodAnimation> {
             }
           },
           onBuildFinished: () {
-            if (mounted && !_isFinished) {
+            if (!mounted) return;
+            if (!_isFinished) {
               setState(() => _isFinished = true);
             }
+            _scheduleAutoAdvance();
           },
         ),
         IgnorePointer(

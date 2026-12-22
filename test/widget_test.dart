@@ -116,6 +116,32 @@ http.Client _createMockSupabaseClient({
           'object_position': '62% 50%',
           'sort_order': 1,
         },
+        {
+          'id': 'dumplings',
+          'tab_label': 'DUMPLINGS',
+          'title': 'The Steamer',
+          'subtitle': 'Pork and chive. Chili soy. Twelve pieces.',
+          'start_still_url': 'https://images.higgs.ai/start2.webp',
+          'build_video_url': 'https://d8j0ntlcm91z4.cloudfront.net/build2.mp4',
+          'end_plate_url': 'https://images.higgs.ai/end2.webp',
+          'end_plate_alt': 'Steamed dumplings',
+          'reveal_seconds': 2.2,
+          'object_position': '60% 50%',
+          'sort_order': 2,
+        },
+        {
+          'id': 'chicken',
+          'tab_label': 'CHICKEN',
+          'title': 'The Crunch Bucket',
+          'subtitle': 'Double fried. Sticky glaze. Sesame.',
+          'start_still_url': 'https://images.higgs.ai/start3.webp',
+          'build_video_url': 'https://d8j0ntlcm91z4.cloudfront.net/build3.mp4',
+          'end_plate_url': 'https://images.higgs.ai/end3.webp',
+          'end_plate_alt': 'Korean fried chicken',
+          'reveal_seconds': 1.9,
+          'object_position': '62% 50%',
+          'sort_order': 3,
+        },
       ]);
     }
     if (path.endsWith('/gallery_items')) {
@@ -216,11 +242,26 @@ void main() {
       expect(find.text('Visit'), findsOneWidget);
     }
 
-    // 1. Home page loaded live from Supabase
+    // 1. Home page loaded live from Supabase + verify continuous auto-advance loop
     expectSharedHeaderAndFooter();
     expect(find.text('The Stone Bowl'), findsOneWidget);
     expect(find.text('Veg Noodles'), findsOneWidget);
     expect(find.text('Salmon Sushi'), findsOneWidget);
+
+    // Wait past autoAdvanceDelay (1800ms) -> auto-advances to Dish 2 (The Steamer)
+    await tester.pump(const Duration(milliseconds: 1900));
+    await tester.pump();
+    expect(find.text('The Steamer'), findsOneWidget);
+
+    // Wait again -> auto-advances to Dish 3 (The Crunch Bucket)
+    await tester.pump(const Duration(milliseconds: 1900));
+    await tester.pump();
+    expect(find.text('The Crunch Bucket'), findsOneWidget);
+
+    // Wait again -> loops continuously back to Dish 1 (The Stone Bowl)
+    await tester.pump(const Duration(milliseconds: 1900));
+    await tester.pump();
+    expect(find.text('The Stone Bowl'), findsOneWidget);
 
     // 2. About page
     await tester.tap(find.text('About').first);
