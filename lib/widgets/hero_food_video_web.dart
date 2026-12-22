@@ -33,6 +33,7 @@ class _PlatformDropBuildVideoState extends State<PlatformDropBuildVideo> {
 
   Timer? _failsafeTimer;
   Timer? _pollTimer;
+  bool _hasStartedPlaying = false;
   bool _revealed = false;
   bool _finished = false;
   int _generation = 0;
@@ -84,6 +85,7 @@ class _PlatformDropBuildVideoState extends State<PlatformDropBuildVideo> {
 
     _cancelTimers();
     final gen = ++_generation;
+    _hasStartedPlaying = false;
     _revealed = false;
     _finished = false;
 
@@ -120,11 +122,11 @@ class _PlatformDropBuildVideoState extends State<PlatformDropBuildVideo> {
         _cancelTimers();
         return;
       }
-      if (!_revealed && video.currentTime >= dish.revealSeconds) {
+      if (!_revealed && _hasStartedPlaying && video.currentTime >= dish.revealSeconds) {
         _revealed = true;
         widget.onCopyReveal();
       }
-      if (video.ended) {
+      if (_hasStartedPlaying && video.ended) {
         _finishToEndPlate(gen);
       }
     });
@@ -186,6 +188,7 @@ class _PlatformDropBuildVideoState extends State<PlatformDropBuildVideo> {
 
     video.onplaying = ((web.Event _) {
       if (!mounted) return;
+      _hasStartedPlaying = true;
       video.style.opacity = '1';
     }).toJS;
 

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import '../core/security_guard.dart';
+import '../models/backend_models.dart';
 import '../state/storefront_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/brand_ornaments.dart';
@@ -627,9 +628,9 @@ class _ContactPageState extends State<ContactPage> {
     );
   }
 
-  Widget _buildInteractiveMapCard(dynamic profile) {
-    final cityLabel = (profile.city as String).isNotEmpty ? profile.city as String : 'Vijayawada';
-    final addressLabel = (profile.address as String).isNotEmpty ? profile.address as String : cityLabel;
+  Widget _buildInteractiveMapCard(RestaurantProfile profile) {
+    final cityLabel = profile.city.isNotEmpty ? profile.city : 'Vijayawada';
+    final addressLabel = profile.address.isNotEmpty ? profile.address : cityLabel;
 
     return Container(
       height: 250,
@@ -693,7 +694,7 @@ class _ContactPageState extends State<ContactPage> {
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
-                      profile.brandName as String,
+                      profile.brandName,
                       style: AppText.display(14, color: AppColors.green, weight: FontWeight.w600),
                     ),
                   ),

@@ -53,11 +53,24 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
     if (picked != null) setState(() => _preferredDate = picked);
   }
 
+  static const List<String> _guestOptions = <String>[
+    '8 – 16 Guests',
+    '16 – 30 Guests',
+    '20 – 40 Guests',
+  ];
+
   void _selectPackage(DiningPackageModel pkg) {
     setState(() {
       _selectedPackage = pkg.name;
-      if (pkg.guestsLabel.isNotEmpty) {
-        _guests = pkg.guestsLabel.replaceFirst('For ', '');
+      final normalized = pkg.guestsLabel.replaceFirst('For ', '').trim();
+      if (_guestOptions.contains(normalized)) {
+        _guests = normalized;
+      } else if (pkg.id == 'intimate') {
+        _guests = _guestOptions[0];
+      } else if (pkg.id == 'celebration') {
+        _guests = _guestOptions[1];
+      } else if (pkg.id == 'corporate') {
+        _guests = _guestOptions[2];
       }
     });
     ScaffoldMessenger.of(context).showSnackBar(
@@ -641,14 +654,14 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
                   children: [
                     _fieldLabel('Number of Guests'),
                     DropdownButtonFormField<String>(
-                      initialValue: _guests,
+                      key: ValueKey('guests_$_guests'),
+                      initialValue: _guestOptions.contains(_guests) ? _guests : _guestOptions[1],
                       isExpanded: true,
                       decoration: _deco(''),
                       style: AppText.body(12, color: AppColors.ink),
-                      items: const [
-                        DropdownMenuItem(value: '8 – 16 Guests', child: Text('8 – 16 Guests')),
-                        DropdownMenuItem(value: '16 – 30 Guests', child: Text('16 – 30 Guests')),
-                        DropdownMenuItem(value: '20 – 40 Guests', child: Text('20 – 40 Guests')),
+                      items: [
+                        for (final g in _guestOptions)
+                          DropdownMenuItem(value: g, child: Text(g)),
                       ],
                       onChanged: (v) {
                         if (v != null) setState(() => _guests = v);
@@ -663,6 +676,7 @@ class _PrivateDiningPageState extends State<PrivateDiningPage> {
 
           _fieldLabel('Select Package'),
           DropdownButtonFormField<String>(
+            key: ValueKey('pkg_${dropdownPkg}_${packageNames.length}'),
             initialValue: dropdownPkg,
             isExpanded: true,
             decoration: _deco(''),

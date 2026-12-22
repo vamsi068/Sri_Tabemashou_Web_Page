@@ -143,7 +143,7 @@ class SupabaseService {
   }
 
   /// Prefers the hardened `public_restaurant_profile` view; falls back to selecting
-  /// ONLY safe public columns on `restaurants` (never `offer` or `review_count`).
+  /// ONLY safe public columns on `restaurants` if the view does not exist yet.
   Future<List<Map<String, dynamic>>?> _fetchSafeRestaurantProfile(
     List<String> missingTables,
   ) async {
@@ -154,14 +154,19 @@ class SupabaseService {
     );
     if (viewRows != null) return viewRows;
 
-    return _getRows(
-      'restaurants',
-      const {
-        'select': 'id,name,cuisines,rating,location,delivery_time,cost_for_two,image_url,is_open',
-        'limit': '1',
-      },
-      missingTables: missingTables,
-    );
+    try {
+      return await _getRows(
+        'restaurants',
+        const {
+          'select': 'id,name,cuisines,rating,location,delivery_time,cost_for_two,image_url,is_open',
+          'limit': '1',
+        },
+        missingTables: missingTables,
+      );
+    } on SupabaseApiException catch (e) {
+      if (e.statusCode == 401 || e.statusCode == 403) return null;
+      rethrow;
+    }
   }
 
   Future<void> _postRecord(String table, Map<String, dynamic> payload) async {
@@ -179,7 +184,7 @@ class SupabaseService {
     if (res.statusCode < 200 || res.statusCode >= 300) {
       String detail = 'Unable to submit request (HTTP ${res.statusCode}).';
       try {
-        final err = jsonDecode(res.body);
+        final err = jsonDecode(utf8.decode(res.bodyBytes));
         if (err is Map && err['message'] is String) {
           detail = SecurityGuard.sanitize(err['message'] as String, maxLength: 160);
         }
