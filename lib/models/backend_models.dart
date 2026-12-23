@@ -160,6 +160,8 @@ class HeroAnimationModel {
     required this.revealSeconds,
     required this.objectPosition,
     required this.sortOrder,
+    this.sizeLabel = '',
+    this.options = const <String>[],
   });
 
   final String id;
@@ -173,13 +175,27 @@ class HeroAnimationModel {
   final double revealSeconds;
   final String objectPosition;
   final int sortOrder;
+  final String sizeLabel;
+  final List<String> options;
 
+  bool get hasVideo => buildVideoUrl.isNotEmpty;
+
+  /// Every hero dish must provide a trusted `endPlateUrl`, and any optional
+  /// `startStillUrl` or `buildVideoUrl` must also pass the strict host allow-list.
   bool get hasTrustedMedia =>
-      SecurityGuard.isTrustedMediaUrl(startStillUrl) &&
-      SecurityGuard.isTrustedMediaUrl(buildVideoUrl) &&
-      SecurityGuard.isTrustedMediaUrl(endPlateUrl);
+      SecurityGuard.isTrustedMediaUrl(endPlateUrl) &&
+      (startStillUrl.isEmpty || SecurityGuard.isTrustedMediaUrl(startStillUrl)) &&
+      (buildVideoUrl.isEmpty || SecurityGuard.isTrustedMediaUrl(buildVideoUrl));
 
   factory HeroAnimationModel.fromJson(Map<String, dynamic> json) {
+    final rawOptions = json['options'];
+    final optionsList = rawOptions is List
+        ? rawOptions
+            .map((e) => SecurityGuard.sanitize(e.toString(), maxLength: 36))
+            .where((e) => e.isNotEmpty)
+            .toList()
+        : const <String>[];
+
     return HeroAnimationModel(
       id: (json['id'] ?? '').toString(),
       tabLabel: SecurityGuard.sanitize((json['tab_label'] ?? '').toString(), maxLength: 24),
@@ -192,6 +208,8 @@ class HeroAnimationModel {
       revealSeconds: (json['reveal_seconds'] as num?)?.toDouble() ?? 2.0,
       objectPosition: SecurityGuard.sanitize((json['object_position'] ?? '62% 50%').toString(), maxLength: 24),
       sortOrder: (json['sort_order'] as num?)?.toInt() ?? 0,
+      sizeLabel: SecurityGuard.sanitize((json['size_label'] ?? '').toString(), maxLength: 40),
+      options: optionsList,
     );
   }
 }

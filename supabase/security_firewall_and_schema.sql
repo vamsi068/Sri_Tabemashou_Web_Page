@@ -115,13 +115,17 @@ CREATE TABLE IF NOT EXISTS public.site_settings (
 );
 
 -- 3B. Hero Drop-Build Animations
+-- Supports both 3-layer MP4 drop-build videos and animated plate photography
+-- (leave `start_still_url` and `build_video_url` as '' until you attach an MP4).
 CREATE TABLE IF NOT EXISTS public.hero_animations (
   id TEXT PRIMARY KEY,
   tab_label TEXT NOT NULL,
   title TEXT NOT NULL,
   subtitle TEXT NOT NULL,
-  start_still_url TEXT NOT NULL CHECK (start_still_url ~ '^https://'),
-  build_video_url TEXT NOT NULL CHECK (build_video_url ~ '^https://'),
+  size_label TEXT NOT NULL DEFAULT '',
+  options JSONB NOT NULL DEFAULT '[]'::jsonb,
+  start_still_url TEXT NOT NULL DEFAULT '' CHECK (start_still_url = '' OR start_still_url ~ '^https://'),
+  build_video_url TEXT NOT NULL DEFAULT '' CHECK (build_video_url = '' OR build_video_url ~ '^https://'),
   end_plate_url TEXT NOT NULL CHECK (end_plate_url ~ '^https://'),
   end_plate_alt TEXT NOT NULL DEFAULT '',
   reveal_seconds NUMERIC(4,2) NOT NULL DEFAULT 2.0,
@@ -130,6 +134,16 @@ CREATE TABLE IF NOT EXISTS public.hero_animations (
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Idempotent migration for existing `hero_animations` tables
+ALTER TABLE public.hero_animations ADD COLUMN IF NOT EXISTS size_label TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.hero_animations ADD COLUMN IF NOT EXISTS options JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE public.hero_animations DROP CONSTRAINT IF EXISTS hero_animations_start_still_url_check;
+ALTER TABLE public.hero_animations DROP CONSTRAINT IF EXISTS hero_animations_build_video_url_check;
+ALTER TABLE public.hero_animations ADD CONSTRAINT hero_animations_start_still_url_check
+  CHECK (start_still_url = '' OR start_still_url ~ '^https://');
+ALTER TABLE public.hero_animations ADD CONSTRAINT hero_animations_build_video_url_check
+  CHECK (build_video_url = '' OR build_video_url ~ '^https://');
 
 -- 3C. Gallery Items
 CREATE TABLE IF NOT EXISTS public.gallery_items (
@@ -395,10 +409,11 @@ INSERT INTO public.site_settings (
 ) ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO public.hero_animations (
-  id, tab_label, title, subtitle, start_still_url, build_video_url, end_plate_url, end_plate_alt, reveal_seconds, object_position, sort_order
+  id, tab_label, title, subtitle, size_label, options, start_still_url, build_video_url, end_plate_url, end_plate_alt, reveal_seconds, object_position, sort_order
 ) VALUES
 (
   'bibimbap', 'BIBIMBAP', 'The Stone Bowl', 'Sizzling rice. Bulgogi beef. Gochujang.',
+  '', '[]'::jsonb,
   'https://images.higgs.ai/?default=1&output=webp&url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261212_184622_013f0a17-3d41-49a1-882a-6078dee5193c.png&w=1920&q=85',
   'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20261212_184711_d059fa76-242b-4d56-897a-73776729d4f7.mp4',
   'https://images.higgs.ai/?default=1&output=webp&url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261212_184531_4c1d66bb-d81d-4b3f-a4df-5b0837613dc9.png&w=1920&q=85',
@@ -406,6 +421,7 @@ INSERT INTO public.hero_animations (
 ),
 (
   'dumplings', 'DUMPLINGS', 'The Steamer', 'Pork and chive. Chili soy. Twelve pieces.',
+  '', '[]'::jsonb,
   'https://images.higgs.ai/?default=1&output=webp&url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261212_184624_3c9880c6-a7ed-4338-865e-1dee58fff0a8.png&w=1920&q=85',
   'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20261212_184714_1d925bed-7735-4b54-88fb-7e8dd1e6fd54.mp4',
   'https://images.higgs.ai/?default=1&output=webp&url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261212_184537_8af92c4e-97aa-4845-a6ca-0ce8ff63b28f.png&w=1920&q=85',
@@ -413,10 +429,60 @@ INSERT INTO public.hero_animations (
 ),
 (
   'chicken', 'CHICKEN', 'The Crunch Bucket', 'Double fried. Sticky glaze. Sesame.',
+  '8 pieces', '["Soy garlic","Yangnyeom","Honey butter"]'::jsonb,
   'https://images.higgs.ai/?default=1&output=webp&url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261212_184626_0ba33727-a4ae-48c6-956b-b7b21f6a337d.png&w=1920&q=85',
   'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20261212_184718_b4dc50b9-9931-46a3-929a-765435f3cb91.mp4',
   'https://images.higgs.ai/?default=1&output=webp&url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261212_184544_ef140212-c090-4256-a78a-b814a7214469.png&w=1920&q=85',
   'Korean fried chicken', 1.9, '62% 50%', 3
+),
+(
+  'pizza', 'PIZZA', 'The Fire Pizza', 'Charred crust. Sweet corn. Herb cheese.',
+  '10 inch · 6 slices', '["Cheese & Herb","Sweet Corn","Spicy Paneer"]'::jsonb,
+  '', '',
+  'https://images.unsplash.com/photo-1513104890138-7c749659a591?auto=format&fit=crop&w=1400&q=85',
+  'Wood-fired cheese and sweet corn pizza', 2.0, '50% 50%', 4
+),
+(
+  'sandwich', 'SANDWICH', 'The Pressed Melt', 'Toasted brioche. Melted cheddar. House slaw.',
+  'Served warm', '["Classic Veg","Crispy Chicken","Club"]'::jsonb,
+  '', '',
+  'https://images.unsplash.com/photo-1528735602780-2552fd46c7af?auto=format&fit=crop&w=1400&q=85',
+  'Grilled pressed sandwich', 2.0, '50% 50%', 5
+),
+(
+  'milkshakes', 'MILKSHAKES', 'The Classic Shake', 'Chilled whole milk. Smooth scoop. Whipped cream.',
+  '350 ml', '["Vanilla","Strawberry","Chocolate"]'::jsonb,
+  '', '',
+  'https://images.unsplash.com/photo-1572490122747-3968b75cc699?auto=format&fit=crop&w=1400&q=85',
+  'Classic milkshake', 2.0, '50% 45%', 6
+),
+(
+  'thickshakes', 'THICKSHAKES', 'The Velvet Thickshake', 'Double scoop. Rich fudge. Crushed cookies.',
+  '300 ml · Extra thick', '["Belgian Choco","Oreo Fudge","KitKat"]'::jsonb,
+  '', '',
+  'https://images.unsplash.com/photo-1563805042-7684c019e1cb?auto=format&fit=crop&w=1400&q=85',
+  'Rich velvet thickshake', 2.0, '50% 50%', 7
+),
+(
+  'mojitos', 'MOJITOS', 'The Mint Mojito', 'Muddled mint. Fresh lime. Crushed ice fizz.',
+  '400 ml · Chilled', '["Virgin Lime","Blue Curacao","Green Apple"]'::jsonb,
+  '', '',
+  'https://images.unsplash.com/photo-1551538827-9c037cb4f32a?auto=format&fit=crop&w=1400&q=85',
+  'Fresh mint mojito', 2.0, '50% 45%', 8
+),
+(
+  'noodles', 'NOODLES', 'The Wok Noodles', 'Soft noodles. Smoky wok toss. Scallions.',
+  '', '["Veg Soft","Chicken Soft","Chili Garlic"]'::jsonb,
+  '', '',
+  'https://images.unsplash.com/photo-1585032226651-759b368d7246?auto=format&fit=crop&w=1400&q=85',
+  'Wok tossed soft noodles', 2.0, '50% 50%', 9
+),
+(
+  'fried_rice', 'FRIED RICE', 'The Sizzling Fried Rice', 'Wok-seared grains. Soy garlic. Crisp veggies.',
+  '', '["Veg Manchuria","Chicken Egg","Schezwan"]'::jsonb,
+  '', '',
+  'https://images.unsplash.com/photo-1603133872878-684f208fb84b?auto=format&fit=crop&w=1400&q=85',
+  'Sizzling wok fried rice', 2.0, '50% 50%', 10
 ) ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO public.dining_packages (

@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:sri_tabemashou_web_page/core/security_guard.dart';
 import 'package:sri_tabemashou_web_page/main.dart';
+import 'package:sri_tabemashou_web_page/models/backend_models.dart';
 import 'package:sri_tabemashou_web_page/services/supabase_service.dart';
 import 'package:sri_tabemashou_web_page/state/storefront_controller.dart';
 
@@ -134,6 +135,8 @@ http.Client _createMockSupabaseClient({
           'tab_label': 'CHICKEN',
           'title': 'The Crunch Bucket',
           'subtitle': 'Double fried. Sticky glaze. Sesame.',
+          'size_label': '8 pieces',
+          'options': ['Soy garlic', 'Yangnyeom', 'Honey butter'],
           'start_still_url': 'https://images.higgs.ai/start3.webp',
           'build_video_url': 'https://d8j0ntlcm91z4.cloudfront.net/build3.mp4',
           'end_plate_url': 'https://images.higgs.ai/end3.webp',
@@ -141,6 +144,21 @@ http.Client _createMockSupabaseClient({
           'reveal_seconds': 1.9,
           'object_position': '62% 50%',
           'sort_order': 3,
+        },
+        {
+          'id': 'pizza',
+          'tab_label': 'PIZZA',
+          'title': 'The Fire Pizza',
+          'subtitle': 'Charred crust. Sweet corn. Herb cheese.',
+          'size_label': '10 inch · 6 slices',
+          'options': ['Cheese & Herb', 'Sweet Corn', 'Spicy Paneer'],
+          'start_still_url': '',
+          'build_video_url': '',
+          'end_plate_url': 'assets/menu/noodles.png',
+          'end_plate_alt': 'Wood-fired cheese and sweet corn pizza',
+          'reveal_seconds': 2.0,
+          'object_position': '50% 50%',
+          'sort_order': 4,
         },
       ]);
     }
@@ -209,6 +227,31 @@ void main() {
       expect(limiter.checkAndRecord('reservation'), isNull);
       expect(limiter.checkAndRecord('reservation'), isNotNull);
     });
+
+    test('HeroAnimationModel trusts image-only dishes and rejects untrusted URLs', () {
+      final imageOnly = HeroAnimationModel.fromJson({
+        'id': 'pizza',
+        'tab_label': 'PIZZA',
+        'title': 'The Fire Pizza',
+        'subtitle': 'Charred crust.',
+        'start_still_url': '',
+        'build_video_url': '',
+        'end_plate_url': 'https://images.unsplash.com/photo-1513104890138-7c749659a591',
+      });
+      expect(imageOnly.hasVideo, isFalse);
+      expect(imageOnly.hasTrustedMedia, isTrue);
+
+      final untrusted = HeroAnimationModel.fromJson({
+        'id': 'evil',
+        'tab_label': 'EVIL',
+        'title': 'Bad Dish',
+        'subtitle': 'Untrusted',
+        'start_still_url': '',
+        'build_video_url': 'https://evil.example/a.mp4',
+        'end_plate_url': 'https://images.unsplash.com/photo-1513104890138-7c749659a591',
+      });
+      expect(untrusted.hasTrustedMedia, isFalse);
+    });
   });
 
   testWidgets('TabemashouApp renders all 6 pages dynamically from Supabase backend',
@@ -258,7 +301,15 @@ void main() {
     await tester.pump();
     expect(find.text('The Crunch Bucket'), findsOneWidget);
 
-    // Wait again -> loops continuously back to Dish 1 (The Stone Bowl)
+    // Wait again -> auto-advances to Dish 4 (image-only animated The Fire Pizza)
+    await tester.pump(const Duration(milliseconds: 1900));
+    await tester.pump();
+    expect(find.text('The Fire Pizza'), findsOneWidget);
+    expect(find.text('Cheese & Herb'), findsOneWidget);
+
+    // Wait past image build duration (2800ms) + autoAdvanceDelay (1800ms) -> loops back to Dish 1
+    await tester.pump(const Duration(milliseconds: 2900));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 1900));
     await tester.pump();
     expect(find.text('The Stone Bowl'), findsOneWidget);

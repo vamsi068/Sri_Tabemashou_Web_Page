@@ -90,7 +90,13 @@ class _PlatformDropBuildVideoState extends State<PlatformDropBuildVideo> {
     _finished = false;
 
     final dish = widget.dish;
-    startImg.src = dish.startStillUrl;
+    if (dish.startStillUrl.isNotEmpty) {
+      startImg.src = dish.startStillUrl;
+      startImg.style.opacity = '1';
+    } else {
+      startImg.removeAttribute('src');
+      startImg.style.opacity = '0';
+    }
     startImg.style.objectPosition = dish.objectPosition;
 
     endImg.src = dish.endPlateUrl;
@@ -101,7 +107,7 @@ class _PlatformDropBuildVideoState extends State<PlatformDropBuildVideo> {
     video.style.objectPosition = dish.objectPosition;
     video.style.opacity = '0';
 
-    if (widget.reducedMotion) {
+    if (widget.reducedMotion || dish.buildVideoUrl.isEmpty) {
       _finishToEndPlate(gen);
       return;
     }
