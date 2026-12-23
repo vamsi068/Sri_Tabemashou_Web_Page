@@ -6,9 +6,10 @@ import '../state/storefront_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/brand_ornaments.dart';
 
-/// 100% Supabase-backed Contact & Table Reservation page:
-/// Displays live restaurant contact details from Supabase and writes
-/// validated reservations directly to `table_reservations` (write-only RLS + WAF).
+/// 100% Supabase-backed Contact & Guest Suggestions page:
+/// Uses the shared Header & Footer from `HomePage`, displays live restaurant
+/// contact details from Supabase, and writes validated suggestions to
+/// `guest_suggestions` (write-only RLS + WAF).
 class ContactPage extends StatefulWidget {
   const ContactPage({super.key, required this.controller});
 
@@ -22,12 +23,19 @@ class _ContactPageState extends State<ContactPage> {
   final _nameCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
-  final _requestsCtrl = TextEditingController();
+  final _suggestionCtrl = TextEditingController();
 
-  DateTime? _selectedDate;
-  String _selectedTime = '7:30 PM';
-  String _selectedGuests = '2 Guests';
-  String _selectedOccasion = 'Birthday';
+  static const List<String> _categories = <String>[
+    'Food',
+    'Service',
+    'Ambience',
+    'Menu Idea',
+    'Cleanliness',
+    'Other',
+  ];
+
+  String _selectedCategory = 'Food';
+  int _selectedRating = 0;
   double _mapZoom = 1.0;
   bool _submitting = false;
 
@@ -36,27 +44,23 @@ class _ContactPageState extends State<ContactPage> {
     _nameCtrl.dispose();
     _phoneCtrl.dispose();
     _emailCtrl.dispose();
-    _requestsCtrl.dispose();
+    _suggestionCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _pickDate() async {
-    final now = DateTime.now();
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _selectedDate ?? now,
-      firstDate: now,
-      lastDate: now.add(const Duration(days: 180)),
-    );
-    if (picked != null) setState(() => _selectedDate = picked);
-  }
-
-  Future<void> _confirmReservation() async {
+  Future<void> _submitSuggestion() async {
     final nameErr = SecurityGuard.validateName(_nameCtrl.text);
     final phoneErr = SecurityGuard.validatePhone(_phoneCtrl.text);
-    final emailErr = SecurityGuard.validateEmail(_emailCtrl.text);
-    final firstErr = nameErr ?? phoneErr ?? emailErr;
+    final emailErr = SecurityGuard.validateEmail(_emailCtrl.text, required: true);
+    final suggestionClean = SecurityGuard.sanitize(_suggestionCtrl.text, maxLength: 1000);
+    String? suggestionErr;
+    if (_selectedRating < 1 || _selectedRating > 5) {
+      suggestionErr = 'Please select a star rating (1–5 stars).';
+    } else if (suggestionClean.length < 5) {
+      suggestionErr = 'Please write your suggestion (at least 5 characters).';
+    }
 
+    final firstErr = nameErr ?? phoneErr ?? emailErr ?? suggestionErr;
     if (firstErr != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -68,23 +72,19 @@ class _ContactPageState extends State<ContactPage> {
       return;
     }
 
-    final date = _selectedDate ?? DateTime.now();
     setState(() => _submitting = true);
 
     try {
-      await widget.controller.submitTableReservation(
+      await widget.controller.submitGuestSuggestion(
         fullName: _nameCtrl.text,
         phone: _phoneCtrl.text,
         email: _emailCtrl.text,
-        date: date,
-        time: _selectedTime,
-        guests: _selectedGuests,
-        occasion: _selectedOccasion,
-        specialRequests: _requestsCtrl.text,
+        category: _selectedCategory,
+        rating: _selectedRating,
+        suggestion: suggestionClean,
       );
 
       if (!mounted) return;
-      final dateLabel = '${date.day}/${date.month}/${date.year}';
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -97,11 +97,11 @@ class _ContactPageState extends State<ContactPage> {
             children: [
               const Icon(Icons.check_circle_rounded, color: AppColors.green),
               const SizedBox(width: 10),
-              Text('Reservation Saved', style: AppText.display(22)),
+              Text('Suggestion Received', style: AppText.display(22)),
             ],
           ),
           content: Text(
-            'Thank you! Your table request for $_selectedGuests on $dateLabel at $_selectedTime has been securely recorded. Our team will confirm within 30 minutes.',
+            'Thank you for sharing your $_selectedCategory feedback ($_selectedRating/5 ★). Our team will review your suggestion within 24 hours.',
             style: AppText.body(14),
           ),
           actions: [
@@ -112,7 +112,11 @@ class _ContactPageState extends State<ContactPage> {
                 _nameCtrl.clear();
                 _phoneCtrl.clear();
                 _emailCtrl.clear();
-                _requestsCtrl.clear();
+                _suggestionCtrl.clear();
+                setState(() {
+                  _selectedCategory = 'Food';
+                  _selectedRating = 0;
+                });
               },
               child: const Text('Done'),
             ),
@@ -155,7 +159,6 @@ class _ContactPageState extends State<ContactPage> {
             top: 8,
             child: BotanicalCornerAccent(flipX: true, size: 175, opacity: 0.24),
           ),
-
           Padding(
             padding: EdgeInsets.fromLTRB(padX, 28, padX, 42),
             child: Column(
@@ -164,7 +167,7 @@ class _ContactPageState extends State<ContactPage> {
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildLeftReservationColumn(isCompact: true),
+                      _buildLeftSuggestionColumn(isCompact: true),
                       const SizedBox(height: 30),
                       _buildRightInfoAndMap(),
                     ],
@@ -175,7 +178,7 @@ class _ContactPageState extends State<ContactPage> {
                     children: [
                       Expanded(
                         flex: 11,
-                        child: _buildLeftReservationColumn(isCompact: false),
+                        child: _buildLeftSuggestionColumn(isCompact: false),
                       ),
                       const SizedBox(width: 44),
                       Expanded(
@@ -194,11 +197,8 @@ class _ContactPageState extends State<ContactPage> {
     );
   }
 
-  Widget _buildLeftReservationColumn({required bool isCompact}) {
+  Widget _buildLeftSuggestionColumn({required bool isCompact}) {
     final p = widget.controller.profile;
-    final dateStr = _selectedDate == null
-        ? 'Select date'
-        : '${_selectedDate!.day}/${_selectedDate!.month}/${_selectedDate!.year}';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -221,12 +221,11 @@ class _ContactPageState extends State<ContactPage> {
           ],
         ),
         const SizedBox(height: 10),
-
         Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(
-              'Reserve Your ',
+              'Share Your ',
               style: AppText.display(
                 isCompact ? 38 : 58,
                 color: AppColors.green,
@@ -237,7 +236,7 @@ class _ContactPageState extends State<ContactPage> {
               clipBehavior: Clip.none,
               children: [
                 Text(
-                  'Table',
+                  'Suggestions',
                   style: AppText.displayItalic(
                     isCompact ? 40 : 62,
                     color: AppColors.gold,
@@ -245,21 +244,20 @@ class _ContactPageState extends State<ContactPage> {
                 ),
                 Positioned(
                   left: 0,
-                  right: -20,
+                  right: -18,
                   bottom: -5,
-                  child: GoldBrushUnderline(width: isCompact ? 120 : 185),
+                  child: GoldBrushUnderline(width: isCompact ? 175 : 265),
                 ),
               ],
             ),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
         Text(
-          'We would be delighted to host you.\nShare your details and our team will confirm your reservation within 30 minutes during opening hours.',
-          style: AppText.body(14, color: AppColors.body, height: 1.6),
+          'We would love to hear from you.\nShare your suggestion and our team will review it within 24 hours.',
+          style: AppText.body(14.5, color: AppColors.body, height: 1.6),
         ),
         const SizedBox(height: 22),
-
         Container(
           padding: EdgeInsets.all(isCompact ? 18 : 24),
           decoration: BoxDecoration(
@@ -284,66 +282,47 @@ class _ContactPageState extends State<ContactPage> {
               ] else
                 Row(
                   children: [
-                    Expanded(child: _boxedField('Full Name *', Icons.person_outline_rounded, 'Your name', _nameCtrl)),
+                    Expanded(
+                      child: _boxedField('Full Name *', Icons.person_outline_rounded, 'Your name', _nameCtrl),
+                    ),
                     const SizedBox(width: 14),
-                    Expanded(child: _boxedField('Phone Number *', Icons.phone_outlined, '+91 •• ••• •••••', _phoneCtrl, keyboardType: TextInputType.phone)),
+                    Expanded(
+                      child: _boxedField('Phone Number *', Icons.phone_outlined, '+91 •• ••• •••••', _phoneCtrl, keyboardType: TextInputType.phone),
+                    ),
                   ],
                 ),
               const SizedBox(height: 12),
-
-              _boxedField('Email Address (Optional)', Icons.mail_outline_rounded, 'you@example.com', _emailCtrl, keyboardType: TextInputType.emailAddress),
+              _boxedField(
+                'Email Address *',
+                Icons.mail_outline_rounded,
+                'you@example.com',
+                _emailCtrl,
+                keyboardType: TextInputType.emailAddress,
+              ),
               const SizedBox(height: 12),
-
               if (isCompact) ...[
-                _datePickerField(dateStr),
+                _categoryDropdown(),
                 const SizedBox(height: 12),
-                _timeDropdown(),
-                const SizedBox(height: 12),
-                _guestsDropdown(),
+                _ratingSelector(),
               ] else
                 Row(
                   children: [
-                    Expanded(child: _datePickerField(dateStr)),
-                    const SizedBox(width: 12),
-                    Expanded(child: _timeDropdown()),
-                    const SizedBox(width: 12),
-                    Expanded(child: _guestsDropdown()),
+                    Expanded(child: _categoryDropdown()),
+                    const SizedBox(width: 14),
+                    Expanded(child: _ratingSelector()),
                   ],
                 ),
               const SizedBox(height: 12),
-
               _fieldContainer(
-                label: 'Occasion (Optional)',
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: _selectedOccasion,
-                    isExpanded: true,
-                    isDense: true,
-                    style: AppText.body(13, color: AppColors.ink),
-                    items: const [
-                      DropdownMenuItem(value: 'Birthday', child: Text('Birthday')),
-                      DropdownMenuItem(value: 'Anniversary', child: Text('Anniversary')),
-                      DropdownMenuItem(value: 'Business Dinner', child: Text('Business Dinner')),
-                      DropdownMenuItem(value: 'Family Gathering', child: Text('Family Gathering')),
-                      DropdownMenuItem(value: 'None', child: Text('None')),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setState(() => _selectedOccasion = v);
-                    },
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-
-              _fieldContainer(
-                label: 'Special Requests (Optional)',
+                label: 'Your Suggestion *',
                 child: TextField(
-                  controller: _requestsCtrl,
-                  maxLines: 2,
-                  style: AppText.body(13, color: AppColors.ink),
+                  controller: _suggestionCtrl,
+                  maxLines: 4,
+                  minLines: 4,
+                  style: AppText.body(13.5, color: AppColors.ink),
                   decoration: InputDecoration(
-                    hintText: 'Seating preference, dietary requirements, allergies...',
-                    hintStyle: AppText.body(12.5, color: AppColors.muted),
+                    hintText: 'Write your suggestion here',
+                    hintStyle: AppText.body(13, color: AppColors.muted),
                     border: InputBorder.none,
                     isDense: true,
                     contentPadding: EdgeInsets.zero,
@@ -351,9 +330,8 @@ class _ContactPageState extends State<ContactPage> {
                 ),
               ),
               const SizedBox(height: 18),
-
               Wrap(
-                spacing: 16,
+                spacing: 18,
                 runSpacing: 12,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
@@ -361,13 +339,13 @@ class _ContactPageState extends State<ContactPage> {
                     style: FilledButton.styleFrom(
                       backgroundColor: AppColors.green,
                       foregroundColor: Colors.white,
-                      padding: const EdgeInsets.fromLTRB(24, 14, 14, 14),
+                      padding: const EdgeInsets.fromLTRB(26, 14, 14, 14),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(999),
                         side: BorderSide(color: AppColors.gold.withValues(alpha: 0.45)),
                       ),
                     ),
-                    onPressed: _submitting ? null : _confirmReservation,
+                    onPressed: _submitting ? null : _submitSuggestion,
                     child: _submitting
                         ? const SizedBox(
                             width: 18,
@@ -377,7 +355,10 @@ class _ContactPageState extends State<ContactPage> {
                         : Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Text('Confirm Reservation', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                              const Text(
+                                'Submit Suggestion',
+                                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                              ),
                               const SizedBox(width: 10),
                               Container(
                                 width: 22,
@@ -394,11 +375,11 @@ class _ContactPageState extends State<ContactPage> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.verified_user_outlined, size: 16, color: AppColors.goldDark),
-                      const SizedBox(width: 6),
+                      const Icon(Icons.verified_user_outlined, size: 17, color: AppColors.goldDark),
+                      const SizedBox(width: 7),
                       Text(
-                        'Encrypted HTTPS  •  Write-Only RLS Firewall',
-                        style: AppText.body(11.5, color: AppColors.body),
+                        'Thank you for helping us improve.',
+                        style: AppText.body(12, color: AppColors.body),
                       ),
                     ],
                   ),
@@ -443,53 +424,26 @@ class _ContactPageState extends State<ContactPage> {
     );
   }
 
-  Widget _datePickerField(String dateStr) {
-    return InkWell(
-      onTap: _pickDate,
-      borderRadius: BorderRadius.circular(12),
-      child: _fieldContainer(
-        label: 'Date *',
-        child: Row(
-          children: [
-            const Icon(Icons.calendar_today_outlined, size: 15, color: AppColors.goldDark),
-            const SizedBox(width: 7),
-            Expanded(
-              child: Text(
-                dateStr,
-                style: AppText.body(12.5, color: _selectedDate == null ? AppColors.muted : AppColors.ink),
-              ),
-            ),
-            const Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: AppColors.muted),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _timeDropdown() {
+  Widget _categoryDropdown() {
     return _fieldContainer(
-      label: 'Time *',
+      label: 'Category *',
       child: Row(
         children: [
-          const Icon(Icons.access_time_rounded, size: 15, color: AppColors.goldDark),
-          const SizedBox(width: 7),
+          const Icon(Icons.calendar_today_outlined, size: 15, color: AppColors.goldDark),
+          const SizedBox(width: 8),
           Expanded(
             child: DropdownButtonHideUnderline(
               child: DropdownButton<String>(
-                value: _selectedTime,
+                value: _selectedCategory,
                 isExpanded: true,
                 isDense: true,
-                style: AppText.body(12.5, color: AppColors.ink),
-                items: const [
-                  DropdownMenuItem(value: '12:30 PM', child: Text('12:30 PM')),
-                  DropdownMenuItem(value: '1:30 PM', child: Text('1:30 PM')),
-                  DropdownMenuItem(value: '7:00 PM', child: Text('7:00 PM')),
-                  DropdownMenuItem(value: '7:30 PM', child: Text('7:30 PM')),
-                  DropdownMenuItem(value: '8:30 PM', child: Text('8:30 PM')),
-                  DropdownMenuItem(value: '9:30 PM', child: Text('9:30 PM')),
-                ],
+                icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: AppColors.muted),
+                style: AppText.body(13, color: AppColors.ink),
+                items: _categories
+                    .map((cat) => DropdownMenuItem<String>(value: cat, child: Text(cat)))
+                    .toList(),
                 onChanged: (v) {
-                  if (v != null) setState(() => _selectedTime = v);
+                  if (v != null) setState(() => _selectedCategory = v);
                 },
               ),
             ),
@@ -499,33 +453,31 @@ class _ContactPageState extends State<ContactPage> {
     );
   }
 
-  Widget _guestsDropdown() {
+  Widget _ratingSelector() {
     return _fieldContainer(
-      label: 'Guests *',
+      label: 'Rating *',
       child: Row(
-        children: [
-          const Icon(Icons.groups_outlined, size: 16, color: AppColors.goldDark),
-          const SizedBox(width: 7),
-          Expanded(
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                value: _selectedGuests,
-                isExpanded: true,
-                isDense: true,
-                style: AppText.body(12.5, color: AppColors.ink),
-                items: const [
-                  DropdownMenuItem(value: '2 Guests', child: Text('2 Guests')),
-                  DropdownMenuItem(value: '4 Guests', child: Text('4 Guests')),
-                  DropdownMenuItem(value: '6 Guests', child: Text('6 Guests')),
-                  DropdownMenuItem(value: '8+ Guests', child: Text('8+ Guests')),
-                ],
-                onChanged: (v) {
-                  if (v != null) setState(() => _selectedGuests = v);
-                },
+        mainAxisSize: MainAxisSize.min,
+        children: List.generate(5, (index) {
+          final starValue = index + 1;
+          final active = starValue <= _selectedRating;
+          return Semantics(
+            label: '$starValue star',
+            button: true,
+            child: InkWell(
+              onTap: () => setState(() => _selectedRating = starValue),
+              borderRadius: BorderRadius.circular(999),
+              child: Padding(
+                padding: const EdgeInsets.only(right: 6, top: 1, bottom: 1),
+                child: Icon(
+                  active ? Icons.star_rounded : Icons.star_outline_rounded,
+                  size: 22,
+                  color: active ? AppColors.gold : AppColors.goldDark.withValues(alpha: 0.72),
+                ),
               ),
             ),
-          ),
-        ],
+          );
+        }),
       ),
     );
   }
@@ -781,6 +733,20 @@ class _ContactPageState extends State<ContactPage> {
             ),
           ],
         ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.eco_outlined, size: 22, color: AppColors.gold),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Fresh Ingredients', style: AppText.body(12.5, color: AppColors.green, weight: FontWeight.w600, height: 1.2)),
+                Text('Sourced Daily', style: AppText.body(10.5, color: AppColors.muted, height: 1.2)),
+              ],
+            ),
+          ],
+        ),
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -803,6 +769,7 @@ class _ContactPageState extends State<ContactPage> {
         Container(width: 24, height: 1, color: AppColors.gold),
         _socialCircle(Icons.camera_alt_outlined),
         _socialCircle(Icons.facebook_rounded),
+        _socialCircle(Icons.music_note_rounded),
         _socialCircle(Icons.chat_bubble_outline_rounded),
         const SizedBox(width: 10),
         Column(
@@ -812,6 +779,7 @@ class _ContactPageState extends State<ContactPage> {
             Text('— EST. ${p.establishedYear} —', style: AppText.body(9, color: AppColors.goldDark, letterSpacing: 1.6)),
           ],
         ),
+        const Icon(Icons.spa_outlined, size: 22, color: AppColors.gold),
       ],
     );
 

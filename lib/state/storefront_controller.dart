@@ -114,6 +114,27 @@ class StorefrontController extends ChangeNotifier {
     );
   }
 
+  Future<void> submitGuestSuggestion({
+    required String fullName,
+    required String phone,
+    required String email,
+    required String category,
+    required int rating,
+    required String suggestion,
+  }) async {
+    final throttleMsg = rateLimiter.checkAndRecord('suggestion');
+    if (throttleMsg != null) throw SupabaseApiException(throttleMsg);
+
+    await _service.submitGuestSuggestion(
+      fullName: fullName,
+      phone: phone,
+      email: email,
+      category: category,
+      rating: rating,
+      suggestion: suggestion,
+    );
+  }
+
   Future<void> submitPrivateDiningBooking({
     required String fullName,
     required String contact,

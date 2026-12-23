@@ -262,12 +262,25 @@ CREATE TABLE IF NOT EXISTS public.food_orders (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- 4D. Guest Suggestions (Contact Page — Write-Only RLS + WAF)
+CREATE TABLE IF NOT EXISTS public.guest_suggestions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  full_name TEXT NOT NULL CHECK (length(btrim(full_name)) BETWEEN 2 AND 80),
+  phone TEXT NOT NULL CHECK (phone ~ '^[0-9+\-\s()]{7,20}$'),
+  email TEXT NOT NULL CHECK (email ~* '^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$'),
+  category TEXT NOT NULL CHECK (length(btrim(category)) BETWEEN 2 AND 40),
+  rating INT NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  suggestion TEXT NOT NULL CHECK (length(btrim(suggestion)) BETWEEN 5 AND 1000),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status = 'pending'),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Strict Write-Only RLS on submission tables (anon CANNOT read/dump any customer data)
 DO $$
 DECLARE
   tbl TEXT;
 BEGIN
-  FOREACH tbl IN ARRAY ARRAY['table_reservations', 'private_dining_bookings', 'food_orders']
+  FOREACH tbl IN ARRAY ARRAY['table_reservations', 'private_dining_bookings', 'food_orders', 'guest_suggestions']
   LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY;', tbl);
     EXECUTE format('REVOKE ALL ON TABLE public.%I FROM anon, PUBLIC;', tbl);
@@ -410,6 +423,41 @@ CREATE TRIGGER trg_waf_food_order
   BEFORE INSERT ON public.food_orders
   FOR EACH ROW EXECUTE FUNCTION public.waf_food_order();
 
+-- 5D. Guest Suggestions WAF Trigger (sanitize + max 5 suggestions/phone/hour)
+CREATE OR REPLACE FUNCTION public.waf_guest_suggestion()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  recent_count INT;
+BEGIN
+  NEW.full_name := public.sanitize_plain_text(NEW.full_name, 80);
+  NEW.phone := public.sanitize_plain_text(NEW.phone, 20);
+  NEW.email := lower(public.sanitize_plain_text(NEW.email, 120));
+  NEW.category := public.sanitize_plain_text(NEW.category, 40);
+  NEW.suggestion := public.sanitize_plain_text(NEW.suggestion, 1000);
+  NEW.status := 'pending';
+
+  SELECT COUNT(*) INTO recent_count
+  FROM public.guest_suggestions
+  WHERE phone = NEW.phone
+    AND created_at > now() - interval '1 hour';
+
+  IF recent_count >= 5 THEN
+    RAISE EXCEPTION 'Too many suggestions submitted. Please try again later.'
+      USING ERRCODE = 'P0001';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_waf_guest_suggestion ON public.guest_suggestions;
+CREATE TRIGGER trg_waf_guest_suggestion
+  BEFORE INSERT ON public.guest_suggestions
+  FOR EACH ROW EXECUTE FUNCTION public.waf_guest_suggestion();
+
 -- ----------------------------------------------------------------------------
 -- 6. INITIAL SEED DATA (IDEMPOTENT — EDIT ANYTIME FROM SUPABASE TABLE EDITOR)
 -- ----------------------------------------------------------------------------
@@ -430,29 +478,51 @@ INSERT INTO public.site_settings (
   '+91 866 245 6789',
   'sritabemashou@gmail.com',
   'hello@sritabemashou.com',
-  'JAPANESE  •  THAI  •  INDO-CHINESE',
+  'BURGER  •  SANDWICH  •  PIZZA  •  SHAWARMA  •  VEG FRIED SNACKS  •  INDO-CHINESE  •  FRIED CHICKEN  •  WAFFLES  •  MOCKTAILS  •  FALOODA  •  PLAIN SCOOPS  •  MILKSHAKES  •  THICKSHAKES',
   'An exquisite journey through Japanese precision, Thai soul and Indo-Chinese fire — crafted into unforgettable flavour, plated with grace.',
   'Born in the heart of Vijayawada, Sri Tabemashou began with a simple belief — that the finest dishes are born where cultures meet with respect. Our kitchen brings together Japanese precision, Thai soul and Indo-Chinese fire around a single table, where every guest becomes part of the story.'
-) ON CONFLICT (id) DO NOTHING;
+) ON CONFLICT (id) DO UPDATE SET
+  hero_eyebrow = EXCLUDED.hero_eyebrow;
 
 INSERT INTO public.hero_animations (
   id, tab_label, title, subtitle, size_label, options, start_still_url, build_video_url, end_plate_url, end_plate_alt, reveal_seconds, object_position, sort_order
 ) VALUES
 (
-  'bibimbap', 'BIBIMBAP', 'The Stone Bowl', 'Sizzling rice. Bulgogi beef. Gochujang.',
-  '', '[]'::jsonb,
-  'https://images.higgs.ai/?default=1&output=webp&url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261212_184622_013f0a17-3d41-49a1-882a-6078dee5193c.png&w=1920&q=85',
-  'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20261212_184711_d059fa76-242b-4d56-897a-73776729d4f7.mp4',
-  'https://images.higgs.ai/?default=1&output=webp&url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261212_184531_4c1d66bb-d81d-4b3f-a4df-5b0837613dc9.png&w=1920&q=85',
-  'Stone pot bibimbap', 2.0, '62% 50%', 1
+  'burger', 'BURGER', 'The Smash Burger', 'Double seared patty. Melted cheddar. House sauce.',
+  'Brioche bun · Served hot', '["Classic Smash","Crispy Chicken","Peri-Peri Veg"]'::jsonb,
+  '', 'videos/burger_build.mp4', '',
+  'Double smash burger with melted cheddar', 6.2, '50% 50%', 1
 ),
 (
-  'dumplings', 'DUMPLINGS', 'The Steamer', 'Pork and chive. Chili soy. Twelve pieces.',
-  '', '[]'::jsonb,
-  'https://images.higgs.ai/?default=1&output=webp&url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261212_184624_3c9880c6-a7ed-4338-865e-1dee58fff0a8.png&w=1920&q=85',
-  'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20261212_184714_1d925bed-7735-4b54-88fb-7e8dd1e6fd54.mp4',
-  'https://images.higgs.ai/?default=1&output=webp&url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261212_184537_8af92c4e-97aa-4845-a6ca-0ce8ff63b28f.png&w=1920&q=85',
-  'Steamed dumplings', 2.2, '60% 50%', 2
+  'sandwich', 'SANDWICH', 'The Pressed Melt', 'Toasted brioche. Melted cheddar. House slaw.',
+  'Served warm', '["Classic Veg","Crispy Chicken","Club"]'::jsonb,
+  '', '',
+  'https://images.unsplash.com/photo-1528735602780-2552fd46c7af?auto=format&fit=crop&w=1400&q=85',
+  'Grilled pressed sandwich', 2.0, '50% 50%', 2
+),
+(
+  'pizza', 'PIZZA', 'The Fire Pizza', 'Charred crust. Sweet corn. Herb cheese.',
+  '10 inch · 6 slices', '["Cheese & Herb","Sweet Corn","Spicy Paneer"]'::jsonb,
+  '', 'videos/pizza_build.mp4', '',
+  'Wood-fired cheese and sweet corn pizza', 4.2, '50% 50%', 3
+),
+(
+  'shawarma', 'SHAWARMA', 'The Grill Shawarma', 'Char-grilled chicken. Creamy garlic toum. Warm pita.',
+  'Served with garlic dip', '["Classic Chicken","Spicy Peri-Peri","Cheese Loaded"]'::jsonb,
+  '', 'videos/shawarma_build.mp4', '',
+  'Char-grilled chicken shawarma wrap with garlic dip', 6.0, '50% 50%', 4
+),
+(
+  'noodles', 'NOODLES', 'The Wok Noodles', 'Soft noodles. Smoky wok toss. Scallions.',
+  '', '["Veg Soft","Chicken Soft","Chili Garlic"]'::jsonb,
+  '', 'videos/noodles_build.mp4', '',
+  'Wok tossed soft noodles', 5.8, '50% 50%', 5
+),
+(
+  'fried_rice', 'FRIED RICE', 'The Sizzling Fried Rice', 'Wok-seared grains. Soy garlic. Crisp veggies.',
+  '', '["Veg Manchuria","Chicken Egg","Schezwan"]'::jsonb,
+  '', 'videos/fried_rice_build.mp4', '',
+  'Sizzling wok fried rice', 6.2, '50% 50%', 6
 ),
 (
   'chicken', 'CHICKEN', 'The Crunch Bucket', 'Double fried. Sticky glaze. Sesame.',
@@ -460,67 +530,69 @@ INSERT INTO public.hero_animations (
   'https://images.higgs.ai/?default=1&output=webp&url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261212_184626_0ba33727-a4ae-48c6-956b-b7b21f6a337d.png&w=1920&q=85',
   'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20261212_184718_b4dc50b9-9931-46a3-929a-765435f3cb91.mp4',
   'https://images.higgs.ai/?default=1&output=webp&url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261212_184544_ef140212-c090-4256-a78a-b814a7214469.png&w=1920&q=85',
-  'Korean fried chicken', 1.9, '62% 50%', 3
+  'Korean fried chicken', 1.9, '62% 50%', 7
 ),
 (
-  'burger', 'BURGER', 'The Smash Burger', 'Double seared patty. Melted cheddar. House sauce.',
-  'Brioche bun · Served hot', '["Classic Smash","Crispy Chicken","Peri-Peri Veg"]'::jsonb,
-  '', 'videos/burger_build.mp4', '',
-  'Double smash burger with melted cheddar', 6.2, '50% 50%', 4
-),
-(
-  'pizza', 'PIZZA', 'The Fire Pizza', 'Charred crust. Sweet corn. Herb cheese.',
-  '10 inch · 6 slices', '["Cheese & Herb","Sweet Corn","Spicy Paneer"]'::jsonb,
-  '', 'videos/pizza_build.mp4', '',
-  'Wood-fired cheese and sweet corn pizza', 4.2, '50% 50%', 5
-),
-(
-  'sandwich', 'SANDWICH', 'The Pressed Melt', 'Toasted brioche. Melted cheddar. House slaw.',
-  'Served warm', '["Classic Veg","Crispy Chicken","Club"]'::jsonb,
-  '', '',
-  'https://images.unsplash.com/photo-1528735602780-2552fd46c7af?auto=format&fit=crop&w=1400&q=85',
-  'Grilled pressed sandwich', 2.0, '50% 50%', 6
+  'dumplings', 'DUMPLINGS', 'The Steamer', 'Pork and chive. Chili soy. Twelve pieces.',
+  '', '[]'::jsonb,
+  'https://images.higgs.ai/?default=1&output=webp&url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261212_184624_3c9880c6-a7ed-4338-865e-1dee58fff0a8.png&w=1920&q=85',
+  'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20261212_184714_1d925bed-7735-4b54-88fb-7e8dd1e6fd54.mp4',
+  'https://images.higgs.ai/?default=1&output=webp&url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261212_184537_8af92c4e-97aa-4845-a6ca-0ce8ff63b28f.png&w=1920&q=85',
+  'Steamed dumplings', 2.2, '60% 50%', 8
 ),
 (
   'fried_chicken', 'FRIED CHICKEN', 'The Crispy Fried Chicken', 'Golden crispy drumsticks. Fiery spice dust. House dip.',
   '6 pieces · Served hot', '["Classic Crispy","Peri-Peri","Smoky Garlic"]'::jsonb,
   '', 'videos/fried_chicken_build.mp4', '',
-  'Crispy golden fried chicken bucket', 6.2, '50% 50%', 7
+  'Crispy golden fried chicken bucket', 6.2, '50% 50%', 9
+),
+(
+  'falooda', 'FALOODA', 'The Royal Falooda', 'Rose milk. Silky vermicelli. Sabja seeds & kulfi scoop.',
+  '350 ml · Chilled', '["Royal Rose","Kesar Pista","Dry Fruit"]'::jsonb,
+  '', '',
+  'https://images.unsplash.com/photo-1551024709-8f23befc6f87?auto=format&fit=crop&w=1400&q=85',
+  'Chilled royal rose falooda dessert', 2.0, '50% 45%', 10
 ),
 (
   'milkshakes', 'MILKSHAKES', 'The Classic Shake', 'Chilled whole milk. Smooth scoop. Whipped cream.',
   '350 ml', '["Vanilla","Strawberry","Chocolate"]'::jsonb,
   '', 'videos/milkshakes_build.mp4', '',
-  'Classic chocolate brownie milkshake', 6.2, '50% 45%', 8
+  'Classic chocolate brownie milkshake', 6.2, '50% 45%', 11
 ),
 (
   'thickshakes', 'THICKSHAKES', 'The Velvet Thickshake', 'Double scoop. Rich fudge. Crushed cookies.',
   '300 ml · Extra thick', '["Belgian Choco","Oreo Fudge","KitKat"]'::jsonb,
   '', '',
   'https://images.unsplash.com/photo-1563805042-7684c019e1cb?auto=format&fit=crop&w=1400&q=85',
-  'Rich velvet thickshake', 2.0, '50% 50%', 9
+  'Rich velvet thickshake', 2.0, '50% 50%', 12
+),
+(
+  'bibimbap', 'BIBIMBAP', 'The Stone Bowl', 'Sizzling rice. Bulgogi beef. Gochujang.',
+  '', '[]'::jsonb,
+  'https://images.higgs.ai/?default=1&output=webp&url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261212_184622_013f0a17-3d41-49a1-882a-6078dee5193c.png&w=1920&q=85',
+  'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20261212_184711_d059fa76-242b-4d56-897a-73776729d4f7.mp4',
+  'https://images.higgs.ai/?default=1&output=webp&url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261212_184531_4c1d66bb-d81d-4b3f-a4df-5b0837613dc9.png&w=1920&q=85',
+  'Stone pot bibimbap', 2.0, '62% 50%', 13
 ),
 (
   'mojitos', 'MOJITOS', 'The Mint Mojito', 'Muddled mint. Fresh lime. Crushed ice fizz.',
   '400 ml · Chilled', '["Virgin Lime","Blue Curacao","Green Apple"]'::jsonb,
   '', '',
   'https://images.unsplash.com/photo-1551538827-9c037cb4f32a?auto=format&fit=crop&w=1400&q=85',
-  'Fresh mint mojito', 2.0, '50% 45%', 10
-),
-(
-  'noodles', 'NOODLES', 'The Wok Noodles', 'Soft noodles. Smoky wok toss. Scallions.',
-  '', '["Veg Soft","Chicken Soft","Chili Garlic"]'::jsonb,
-  '', '',
-  'https://images.unsplash.com/photo-1585032226651-759b368d7246?auto=format&fit=crop&w=1400&q=85',
-  'Wok tossed soft noodles', 2.0, '50% 50%', 11
-),
-(
-  'fried_rice', 'FRIED RICE', 'The Sizzling Fried Rice', 'Wok-seared grains. Soy garlic. Crisp veggies.',
-  '', '["Veg Manchuria","Chicken Egg","Schezwan"]'::jsonb,
-  '', '',
-  'https://images.unsplash.com/photo-1603133872878-684f208fb84b?auto=format&fit=crop&w=1400&q=85',
-  'Sizzling wok fried rice', 2.0, '50% 50%', 12
-) ON CONFLICT (id) DO NOTHING;
+  'Fresh mint mojito', 2.0, '50% 45%', 14
+) ON CONFLICT (id) DO UPDATE SET
+  tab_label = EXCLUDED.tab_label,
+  title = EXCLUDED.title,
+  subtitle = EXCLUDED.subtitle,
+  size_label = EXCLUDED.size_label,
+  options = EXCLUDED.options,
+  start_still_url = EXCLUDED.start_still_url,
+  build_video_url = EXCLUDED.build_video_url,
+  end_plate_url = EXCLUDED.end_plate_url,
+  reveal_seconds = EXCLUDED.reveal_seconds,
+  object_position = EXCLUDED.object_position,
+  sort_order = EXCLUDED.sort_order,
+  is_active = TRUE;
 
 INSERT INTO public.dining_packages (
   id, name, guests_label, description, features, price_per_guest, image_url, is_most_loved, sort_order

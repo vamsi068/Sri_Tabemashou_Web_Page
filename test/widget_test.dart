@@ -302,6 +302,43 @@ void main() {
       expect(bundledVideo.buildVideoUrl, 'videos/pizza_build.mp4');
       expect(bundledVideo.hasTrustedMedia, isTrue);
 
+      final shawarma = HeroAnimationModel.fromJson({
+        'id': 'shawarma',
+        'tab_label': 'SHAWARMA',
+        'title': 'The Grill Shawarma',
+        'subtitle': 'Char-grilled chicken.',
+        'start_still_url': '',
+        'build_video_url': '',
+        'end_plate_url': '',
+      });
+      expect(shawarma.hasVideo, isTrue);
+      expect(shawarma.buildVideoUrl, 'videos/shawarma_build.mp4');
+      expect(shawarma.hasTrustedMedia, isTrue);
+
+      final noodles = HeroAnimationModel.fromJson({
+        'id': 'noodles',
+        'tab_label': 'NOODLES',
+        'title': 'The Wok Noodles',
+        'subtitle': 'Smoky wok toss.',
+        'start_still_url': '',
+        'build_video_url': '',
+        'end_plate_url': '',
+      });
+      expect(noodles.buildVideoUrl, 'videos/noodles_build.mp4');
+      expect(noodles.hasTrustedMedia, isTrue);
+
+      final friedRice = HeroAnimationModel.fromJson({
+        'id': 'fried_rice',
+        'tab_label': 'FRIED RICE',
+        'title': 'The Sizzling Fried Rice',
+        'subtitle': 'Wok-seared grains.',
+        'start_still_url': '',
+        'build_video_url': '',
+        'end_plate_url': '',
+      });
+      expect(friedRice.buildVideoUrl, 'videos/fried_rice_build.mp4');
+      expect(friedRice.hasTrustedMedia, isTrue);
+
       final friedChicken = HeroAnimationModel.fromJson({
         'id': 'fried_chicken',
         'tab_label': 'FRIED CHICKEN',
@@ -370,55 +407,56 @@ void main() {
       expect(find.text('Visit'), findsOneWidget);
     }
 
-    // 1. Home page loaded live from Supabase + verify continuous auto-advance loop
+    // 1. Home page loaded live from Supabase + verify exact requested Hero order
+    // (Burger -> Sandwich -> Pizza -> Chicken -> Dumplings -> Fried Chicken -> Milkshakes -> Bibimbap)
     expectSharedHeaderAndFooter();
-    expect(find.text('The Stone Bowl'), findsOneWidget);
+    expect(find.textContaining('VEG FRIED SNACKS'), findsOneWidget);
+    expect(find.text('The Smash Burger'), findsOneWidget);
     expect(find.text('Veg Noodles'), findsOneWidget);
     expect(find.text('Salmon Sushi'), findsOneWidget);
 
-    // Wait past autoAdvanceDelay (1800ms) -> auto-advances to Dish 2 (The Steamer)
+    // Wait past autoAdvanceDelay (1800ms) -> auto-advances to Dish 2 (The Pressed Melt - image animated)
     await tester.pump(const Duration(milliseconds: 1900));
     await tester.pump();
-    expect(find.text('The Steamer'), findsOneWidget);
+    expect(find.text('The Pressed Melt'), findsOneWidget);
 
-    // Wait again -> auto-advances to Dish 3 (The Crunch Bucket)
-    await tester.pump(const Duration(milliseconds: 1900));
+    // Wait past image build duration (2800ms) + autoAdvanceDelay (1800ms) -> Dish 3 (The Fire Pizza)
+    await tester.pump(const Duration(milliseconds: 2900));
     await tester.pump();
-    expect(find.text('The Crunch Bucket'), findsOneWidget);
-
-    // Wait again -> auto-advances to Dish 4 (bundled MP4 video The Smash Burger)
-    await tester.pump(const Duration(milliseconds: 1900));
-    await tester.pump();
-    expect(find.text('The Smash Burger'), findsOneWidget);
-    expect(find.text('Classic Smash'), findsOneWidget);
-
-    // Wait again -> auto-advances to Dish 5 (bundled MP4 video The Fire Pizza)
     await tester.pump(const Duration(milliseconds: 1900));
     await tester.pump();
     expect(find.text('The Fire Pizza'), findsOneWidget);
     expect(find.text('Cheese & Herb'), findsOneWidget);
 
-    // Wait again -> auto-advances to Dish 6 (image-only animated The Pressed Melt)
+    // Wait -> Dish 4 (The Crunch Bucket)
     await tester.pump(const Duration(milliseconds: 1900));
     await tester.pump();
-    expect(find.text('The Pressed Melt'), findsOneWidget);
+    expect(find.text('The Crunch Bucket'), findsOneWidget);
 
-    // Wait past image build duration (2800ms) + autoAdvanceDelay (1800ms) -> Dish 7 (The Crispy Fried Chicken)
-    await tester.pump(const Duration(milliseconds: 2900));
+    // Wait -> Dish 5 (The Steamer)
+    await tester.pump(const Duration(milliseconds: 1900));
     await tester.pump();
+    expect(find.text('The Steamer'), findsOneWidget);
+
+    // Wait -> Dish 6 (The Crispy Fried Chicken)
     await tester.pump(const Duration(milliseconds: 1900));
     await tester.pump();
     expect(find.text('The Crispy Fried Chicken'), findsOneWidget);
 
-    // Wait -> Dish 8 (The Classic Shake — resolved to bundled videos/milkshakes_build.mp4)
+    // Wait -> Dish 7 (The Classic Shake)
     await tester.pump(const Duration(milliseconds: 1900));
     await tester.pump();
     expect(find.text('The Classic Shake'), findsOneWidget);
 
-    // Wait -> loops continuously back to Dish 1 (The Stone Bowl)
+    // Wait -> Dish 8 (The Stone Bowl / Bibimbap)
     await tester.pump(const Duration(milliseconds: 1900));
     await tester.pump();
     expect(find.text('The Stone Bowl'), findsOneWidget);
+
+    // Wait -> loops continuously back to Dish 1 (The Smash Burger)
+    await tester.pump(const Duration(milliseconds: 1900));
+    await tester.pump();
+    expect(find.text('The Smash Burger'), findsOneWidget);
 
     // 2. About page
     await tester.tap(find.text('About').first);
@@ -445,21 +483,21 @@ void main() {
     expectSharedHeaderAndFooter();
     expect(find.text('MOST LOVED'), findsOneWidget);
 
-    // 6. Contact / Reservation submission to Supabase
+    // 6. Contact / Share Your Suggestions submission to Supabase
     await tester.tap(find.text('Contact').first);
     await settleFrames();
     expectSharedHeaderAndFooter();
-    expect(find.text('Reserve Your '), findsOneWidget);
-    await controller.submitTableReservation(
+    expect(find.text('Share Your '), findsOneWidget);
+    expect(find.text('Suggestions'), findsOneWidget);
+    expect(find.text('Submit Suggestion'), findsOneWidget);
+    await controller.submitGuestSuggestion(
       fullName: 'Vamsi',
       phone: '+91 9848012345',
       email: 'vamsi@example.com',
-      date: DateTime.now().add(const Duration(days: 1)),
-      time: '7:30 PM',
-      guests: '4 Guests',
-      occasion: 'Birthday',
-      specialRequests: 'Window table',
+      category: 'Food',
+      rating: 5,
+      suggestion: 'Loved the wood-fired pizza and smash burger!',
     );
-    expect(postedTables, contains('table_reservations'));
+    expect(postedTables, contains('guest_suggestions'));
   });
 }

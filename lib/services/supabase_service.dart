@@ -61,6 +61,30 @@ class SupabaseService {
     return decoded.whereType<Map<String, dynamic>>().toList();
   }
 
+  /// Preferred hero drop-build showcase order so the tab sequence stays
+  /// consistent even before `sort_order` updates are re-run in Supabase.
+  static const List<String> _heroShowcaseOrder = <String>[
+    'burger',
+    'sandwich',
+    'pizza',
+    'shawarma',
+    'noodles',
+    'fried_rice',
+    'chicken',
+    'dumplings',
+    'fried_chicken',
+    'falooda',
+    'milkshakes',
+    'thickshakes',
+    'bibimbap',
+    'mojitos',
+  ];
+
+  int _heroOrderRank(HeroAnimationModel item) {
+    final idx = _heroShowcaseOrder.indexOf(item.id.toLowerCase());
+    return idx >= 0 ? idx : (_heroShowcaseOrder.length + item.sortOrder);
+  }
+
   /// Fetches all live storefront data from Supabase in parallel.
   Future<StorefrontSnapshot> fetchStorefront() async {
     final missingTables = <String>[];
@@ -126,16 +150,22 @@ class SupabaseService {
     final galleryRows = results[4] ?? const <Map<String, dynamic>>[];
     final packageRows = results[5] ?? const <Map<String, dynamic>>[];
 
+    final sortedHeroAnimations = heroRows
+        .map(HeroAnimationModel.fromJson)
+        .where((h) => h.hasTrustedMedia)
+        .toList()
+      ..sort((a, b) {
+        final rankCompare = _heroOrderRank(a).compareTo(_heroOrderRank(b));
+        return rankCompare != 0 ? rankCompare : a.sortOrder.compareTo(b.sortOrder);
+      });
+
     return StorefrontSnapshot(
       profile: RestaurantProfile.fromBackend(
         settings: settingsRow,
         restaurant: restaurantRow,
       ),
       menuItems: menuRows.map(MenuItemModel.fromJson).toList(),
-      heroAnimations: heroRows
-          .map(HeroAnimationModel.fromJson)
-          .where((h) => h.hasTrustedMedia)
-          .toList(),
+      heroAnimations: sortedHeroAnimations,
       galleryItems: galleryRows.map(GalleryItemModel.fromJson).toList(),
       diningPackages: packageRows.map(DiningPackageModel.fromJson).toList(),
       missingTables: missingTables,
@@ -215,6 +245,25 @@ class SupabaseService {
       'guests': SecurityGuard.sanitize(guests, maxLength: 30),
       'occasion': SecurityGuard.sanitize(occasion, maxLength: 60),
       'special_requests': SecurityGuard.sanitize(specialRequests, maxLength: 400),
+      'status': 'pending',
+    });
+  }
+
+  Future<void> submitGuestSuggestion({
+    required String fullName,
+    required String phone,
+    required String email,
+    required String category,
+    required int rating,
+    required String suggestion,
+  }) async {
+    await _postRecord('guest_suggestions', {
+      'full_name': SecurityGuard.sanitize(fullName, maxLength: 80),
+      'phone': SecurityGuard.sanitize(phone, maxLength: 20),
+      'email': SecurityGuard.sanitize(email, maxLength: 120).toLowerCase(),
+      'category': SecurityGuard.sanitize(category, maxLength: 40),
+      'rating': rating.clamp(1, 5),
+      'suggestion': SecurityGuard.sanitize(suggestion, maxLength: 1000),
       'status': 'pending',
     });
   }

@@ -125,13 +125,17 @@ class HeroSection extends StatelessWidget {
         Container(width: 28, height: 1.2, color: AppColors.gold),
         const SizedBox(height: 12),
 
-        Text(
-          eyebrow,
-          style: AppText.body(
-            isCompact ? 10.5 : 11.5,
-            color: AppColors.goldDark,
-            weight: FontWeight.w600,
-            letterSpacing: 3.3,
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 490),
+          child: Text(
+            eyebrow,
+            style: AppText.body(
+              isCompact ? 10.0 : 11.0,
+              color: AppColors.goldDark,
+              weight: FontWeight.w600,
+              letterSpacing: 2.0,
+              height: 1.7,
+            ),
           ),
         ),
         const SizedBox(height: 16),

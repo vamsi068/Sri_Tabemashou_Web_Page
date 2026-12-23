@@ -43,6 +43,9 @@ class RestaurantProfile {
   final List<String> cuisines;
   final bool isOpen;
 
+  static const String defaultHeroEyebrow =
+      'BURGER  •  SANDWICH  •  PIZZA  •  SHAWARMA  •  VEG FRIED SNACKS  •  INDO-CHINESE  •  FRIED CHICKEN  •  WAFFLES  •  MOCKTAILS  •  FALOODA  •  PLAIN SCOOPS  •  MILKSHAKES  •  THICKSHAKES';
+
   factory RestaurantProfile.fromBackend({
     Map<String, dynamic>? settings,
     Map<String, dynamic>? restaurant,
@@ -57,6 +60,16 @@ class RestaurantProfile {
     final location = (settings?['address'] ?? restaurant?['location'] ?? '').toString().trim();
     final ratingVal = (settings?['guest_rating'] as num?)?.toDouble() ??
         ((restaurant?['rating'] as num?)?.toDouble() ?? 0.0);
+
+    final rawEyebrow = SecurityGuard.sanitize(
+      (settings?['hero_eyebrow'] ?? '').toString(),
+      maxLength: 260,
+    );
+    final normalizedEyebrow = rawEyebrow.replaceAll(RegExp(r'\s+'), ' ').toUpperCase();
+    final heroEyebrow = rawEyebrow.isEmpty ||
+            normalizedEyebrow == 'JAPANESE • THAI • INDO-CHINESE'
+        ? defaultHeroEyebrow
+        : rawEyebrow;
 
     return RestaurantProfile(
       brandName: SecurityGuard.sanitize(brandName, maxLength: 60),
@@ -73,7 +86,7 @@ class RestaurantProfile {
       phoneSecondary: SecurityGuard.sanitize((settings?['phone_secondary'] ?? '').toString(), maxLength: 30),
       emailReservations: SecurityGuard.sanitize((settings?['email_reservations'] ?? '').toString(), maxLength: 80),
       emailGeneral: SecurityGuard.sanitize((settings?['email_general'] ?? '').toString(), maxLength: 80),
-      heroEyebrow: SecurityGuard.sanitize((settings?['hero_eyebrow'] ?? '').toString(), maxLength: 80),
+      heroEyebrow: heroEyebrow,
       heroSubtitle: SecurityGuard.sanitize((settings?['hero_subtitle'] ?? '').toString(), maxLength: 280),
       aboutStory: SecurityGuard.sanitize((settings?['about_story'] ?? '').toString(), maxLength: 600),
       chefName: SecurityGuard.sanitize((settings?['chef_name'] ?? '').toString(), maxLength: 50),
@@ -170,6 +183,9 @@ class HeroAnimationModel {
   static const Map<String, ({String video, double revealSeconds})> _bundledVideos = {
     'burger': (video: 'videos/burger_build.mp4', revealSeconds: 6.2),
     'pizza': (video: 'videos/pizza_build.mp4', revealSeconds: 4.2),
+    'shawarma': (video: 'videos/shawarma_build.mp4', revealSeconds: 6.0),
+    'noodles': (video: 'videos/noodles_build.mp4', revealSeconds: 5.8),
+    'fried_rice': (video: 'videos/fried_rice_build.mp4', revealSeconds: 6.2),
     'fried_chicken': (video: 'videos/fried_chicken_build.mp4', revealSeconds: 6.2),
     'milkshakes': (video: 'videos/milkshakes_build.mp4', revealSeconds: 6.2),
   };
