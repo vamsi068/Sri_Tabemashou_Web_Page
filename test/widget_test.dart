@@ -146,6 +146,21 @@ http.Client _createMockSupabaseClient({
           'sort_order': 3,
         },
         {
+          'id': 'burger',
+          'tab_label': 'BURGER',
+          'title': 'The Smash Burger',
+          'subtitle': 'Double seared patty. Melted cheddar. House sauce.',
+          'size_label': 'Brioche bun · Served hot',
+          'options': ['Classic Smash', 'Crispy Chicken', 'Peri-Peri Veg'],
+          'start_still_url': '',
+          'build_video_url': 'videos/burger_build.mp4',
+          'end_plate_url': '',
+          'end_plate_alt': 'Double smash burger with melted cheddar',
+          'reveal_seconds': 6.2,
+          'object_position': '50% 50%',
+          'sort_order': 4,
+        },
+        {
           'id': 'pizza',
           'tab_label': 'PIZZA',
           'title': 'The Fire Pizza',
@@ -153,12 +168,57 @@ http.Client _createMockSupabaseClient({
           'size_label': '10 inch · 6 slices',
           'options': ['Cheese & Herb', 'Sweet Corn', 'Spicy Paneer'],
           'start_still_url': '',
+          'build_video_url': 'videos/pizza_build.mp4',
+          'end_plate_url': '',
+          'end_plate_alt': 'Wood-fired cheese and sweet corn pizza',
+          'reveal_seconds': 4.2,
+          'object_position': '50% 50%',
+          'sort_order': 5,
+        },
+        {
+          'id': 'sandwich',
+          'tab_label': 'SANDWICH',
+          'title': 'The Pressed Melt',
+          'subtitle': 'Toasted brioche. Melted cheddar. House slaw.',
+          'size_label': 'Served warm',
+          'options': ['Classic Veg', 'Crispy Chicken', 'Club'],
+          'start_still_url': '',
           'build_video_url': '',
           'end_plate_url': 'assets/menu/noodles.png',
-          'end_plate_alt': 'Wood-fired cheese and sweet corn pizza',
+          'end_plate_alt': 'Grilled pressed sandwich',
           'reveal_seconds': 2.0,
           'object_position': '50% 50%',
-          'sort_order': 4,
+          'sort_order': 6,
+        },
+        {
+          'id': 'fried_chicken',
+          'tab_label': 'FRIED CHICKEN',
+          'title': 'The Crispy Fried Chicken',
+          'subtitle': 'Golden crispy drumsticks. Fiery spice dust. House dip.',
+          'size_label': '6 pieces · Served hot',
+          'options': ['Classic Crispy', 'Peri-Peri', 'Smoky Garlic'],
+          'start_still_url': '',
+          'build_video_url': 'videos/fried_chicken_build.mp4',
+          'end_plate_url': '',
+          'end_plate_alt': 'Crispy golden fried chicken bucket',
+          'reveal_seconds': 6.2,
+          'object_position': '50% 50%',
+          'sort_order': 7,
+        },
+        {
+          'id': 'milkshakes',
+          'tab_label': 'MILKSHAKES',
+          'title': 'The Classic Shake',
+          'subtitle': 'Chilled whole milk. Smooth scoop. Whipped cream.',
+          'size_label': '350 ml',
+          'options': ['Vanilla', 'Strawberry', 'Chocolate'],
+          'start_still_url': '',
+          'build_video_url': '',
+          'end_plate_url': '',
+          'end_plate_alt': 'Classic chocolate brownie milkshake',
+          'reveal_seconds': 2.0,
+          'object_position': '50% 45%',
+          'sort_order': 8,
         },
       ]);
     }
@@ -228,15 +288,40 @@ void main() {
       expect(limiter.checkAndRecord('reservation'), isNotNull);
     });
 
-    test('HeroAnimationModel trusts image-only dishes and rejects untrusted URLs', () {
-      final imageOnly = HeroAnimationModel.fromJson({
+    test('HeroAnimationModel trusts bundled video and image-only dishes, rejects untrusted URLs', () {
+      final bundledVideo = HeroAnimationModel.fromJson({
         'id': 'pizza',
         'tab_label': 'PIZZA',
         'title': 'The Fire Pizza',
         'subtitle': 'Charred crust.',
         'start_still_url': '',
         'build_video_url': '',
-        'end_plate_url': 'https://images.unsplash.com/photo-1513104890138-7c749659a591',
+        'end_plate_url': '',
+      });
+      expect(bundledVideo.hasVideo, isTrue);
+      expect(bundledVideo.buildVideoUrl, 'videos/pizza_build.mp4');
+      expect(bundledVideo.hasTrustedMedia, isTrue);
+
+      final friedChicken = HeroAnimationModel.fromJson({
+        'id': 'fried_chicken',
+        'tab_label': 'FRIED CHICKEN',
+        'title': 'The Crispy Fried Chicken',
+        'subtitle': 'Golden crispy drumsticks.',
+        'start_still_url': '',
+        'build_video_url': 'videos/fried_chicken_build.mp4',
+        'end_plate_url': '',
+      });
+      expect(friedChicken.hasVideo, isTrue);
+      expect(friedChicken.hasTrustedMedia, isTrue);
+
+      final imageOnly = HeroAnimationModel.fromJson({
+        'id': 'sandwich',
+        'tab_label': 'SANDWICH',
+        'title': 'The Pressed Melt',
+        'subtitle': 'Toasted brioche.',
+        'start_still_url': '',
+        'build_video_url': '',
+        'end_plate_url': 'https://images.unsplash.com/photo-1528735602780-2552fd46c7af',
       });
       expect(imageOnly.hasVideo, isFalse);
       expect(imageOnly.hasTrustedMedia, isTrue);
@@ -301,15 +386,36 @@ void main() {
     await tester.pump();
     expect(find.text('The Crunch Bucket'), findsOneWidget);
 
-    // Wait again -> auto-advances to Dish 4 (image-only animated The Fire Pizza)
+    // Wait again -> auto-advances to Dish 4 (bundled MP4 video The Smash Burger)
+    await tester.pump(const Duration(milliseconds: 1900));
+    await tester.pump();
+    expect(find.text('The Smash Burger'), findsOneWidget);
+    expect(find.text('Classic Smash'), findsOneWidget);
+
+    // Wait again -> auto-advances to Dish 5 (bundled MP4 video The Fire Pizza)
     await tester.pump(const Duration(milliseconds: 1900));
     await tester.pump();
     expect(find.text('The Fire Pizza'), findsOneWidget);
     expect(find.text('Cheese & Herb'), findsOneWidget);
 
-    // Wait past image build duration (2800ms) + autoAdvanceDelay (1800ms) -> loops back to Dish 1
+    // Wait again -> auto-advances to Dish 6 (image-only animated The Pressed Melt)
+    await tester.pump(const Duration(milliseconds: 1900));
+    await tester.pump();
+    expect(find.text('The Pressed Melt'), findsOneWidget);
+
+    // Wait past image build duration (2800ms) + autoAdvanceDelay (1800ms) -> Dish 7 (The Crispy Fried Chicken)
     await tester.pump(const Duration(milliseconds: 2900));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1900));
+    await tester.pump();
+    expect(find.text('The Crispy Fried Chicken'), findsOneWidget);
+
+    // Wait -> Dish 8 (The Classic Shake — resolved to bundled videos/milkshakes_build.mp4)
+    await tester.pump(const Duration(milliseconds: 1900));
+    await tester.pump();
+    expect(find.text('The Classic Shake'), findsOneWidget);
+
+    // Wait -> loops continuously back to Dish 1 (The Stone Bowl)
     await tester.pump(const Duration(milliseconds: 1900));
     await tester.pump();
     expect(find.text('The Stone Bowl'), findsOneWidget);

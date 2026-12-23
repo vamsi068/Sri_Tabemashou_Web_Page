@@ -164,6 +164,16 @@ class HeroAnimationModel {
     this.options = const <String>[],
   });
 
+  /// Bundled drop-build MP4s served directly from `web/videos/` for dishes
+  /// whose Supabase row has not yet been updated with an explicit video URL.
+  /// Any non-empty `build_video_url` configured in Supabase always takes priority.
+  static const Map<String, ({String video, double revealSeconds})> _bundledVideos = {
+    'burger': (video: 'videos/burger_build.mp4', revealSeconds: 6.2),
+    'pizza': (video: 'videos/pizza_build.mp4', revealSeconds: 4.2),
+    'fried_chicken': (video: 'videos/fried_chicken_build.mp4', revealSeconds: 6.2),
+    'milkshakes': (video: 'videos/milkshakes_build.mp4', revealSeconds: 6.2),
+  };
+
   final String id;
   final String tabLabel;
   final String title;
@@ -180,12 +190,13 @@ class HeroAnimationModel {
 
   bool get hasVideo => buildVideoUrl.isNotEmpty;
 
-  /// Every hero dish must provide a trusted `endPlateUrl`, and any optional
-  /// `startStillUrl` or `buildVideoUrl` must also pass the strict host allow-list.
+  /// Every hero dish must provide either a trusted `buildVideoUrl` or a trusted
+  /// `endPlateUrl`, and every non-empty media URL must pass the strict allow-list.
   bool get hasTrustedMedia =>
-      SecurityGuard.isTrustedMediaUrl(endPlateUrl) &&
+      (buildVideoUrl.isNotEmpty || endPlateUrl.isNotEmpty) &&
       (startStillUrl.isEmpty || SecurityGuard.isTrustedMediaUrl(startStillUrl)) &&
-      (buildVideoUrl.isEmpty || SecurityGuard.isTrustedMediaUrl(buildVideoUrl));
+      (buildVideoUrl.isEmpty || SecurityGuard.isTrustedMediaUrl(buildVideoUrl)) &&
+      (endPlateUrl.isEmpty || SecurityGuard.isTrustedMediaUrl(endPlateUrl));
 
   factory HeroAnimationModel.fromJson(Map<String, dynamic> json) {
     final rawOptions = json['options'];
@@ -196,16 +207,25 @@ class HeroAnimationModel {
             .toList()
         : const <String>[];
 
+    final id = (json['id'] ?? '').toString().trim();
+    final rawVideo = (json['build_video_url'] ?? '').toString().trim();
+    final bundled = _bundledVideos[id];
+    final effectiveVideo = rawVideo.isNotEmpty ? rawVideo : (bundled?.video ?? '');
+    final rawReveal = (json['reveal_seconds'] as num?)?.toDouble();
+    final effectiveReveal = rawVideo.isNotEmpty
+        ? (rawReveal ?? 2.0)
+        : (bundled?.revealSeconds ?? rawReveal ?? 2.0);
+
     return HeroAnimationModel(
-      id: (json['id'] ?? '').toString(),
+      id: id,
       tabLabel: SecurityGuard.sanitize((json['tab_label'] ?? '').toString(), maxLength: 24),
       title: SecurityGuard.sanitize((json['title'] ?? '').toString(), maxLength: 60),
       subtitle: SecurityGuard.sanitize((json['subtitle'] ?? '').toString(), maxLength: 140),
       startStillUrl: (json['start_still_url'] ?? '').toString().trim(),
-      buildVideoUrl: (json['build_video_url'] ?? '').toString().trim(),
+      buildVideoUrl: effectiveVideo,
       endPlateUrl: (json['end_plate_url'] ?? '').toString().trim(),
       endPlateAlt: SecurityGuard.sanitize((json['end_plate_alt'] ?? '').toString(), maxLength: 80),
-      revealSeconds: (json['reveal_seconds'] as num?)?.toDouble() ?? 2.0,
+      revealSeconds: effectiveReveal,
       objectPosition: SecurityGuard.sanitize((json['object_position'] ?? '62% 50%').toString(), maxLength: 24),
       sortOrder: (json['sort_order'] as num?)?.toInt() ?? 0,
       sizeLabel: SecurityGuard.sanitize((json['size_label'] ?? '').toString(), maxLength: 40),

@@ -69,11 +69,12 @@ abstract final class SecurityGuard {
     return null;
   }
 
-  /// Ensures only local bundled assets or HTTPS URLs from allow-listed hosts load.
+  /// Ensures only local bundled assets/videos or HTTPS URLs from allow-listed hosts load.
   static bool isTrustedMediaUrl(String url) {
     final trimmed = url.trim();
     if (trimmed.isEmpty) return false;
-    if (trimmed.startsWith('assets/') && !trimmed.contains('..')) {
+    if ((trimmed.startsWith('assets/') || trimmed.startsWith('videos/')) &&
+        !trimmed.contains('..')) {
       return true;
     }
     final uri = Uri.tryParse(trimmed);

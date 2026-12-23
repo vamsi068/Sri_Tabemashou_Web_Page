@@ -287,12 +287,13 @@ class _HeroFoodAnimationState extends State<HeroFoodAnimation> {
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  Color(0xB80C0B0B),
+                  Color(0xD90C0B0B),
+                  Color(0x660C0B0B),
                   Color(0x000C0B0B),
                   Color(0x000C0B0B),
-                  Color(0xE80C0B0B),
+                  Color(0xEB0C0B0B),
                 ],
-                stops: [0.0, 0.24, 0.56, 1.0],
+                stops: [0.0, 0.14, 0.28, 0.56, 1.0],
               ),
             ),
           ),
@@ -304,31 +305,46 @@ class _HeroFoodAnimationState extends State<HeroFoodAnimation> {
           child: Row(
             children: [
               Expanded(
-                child: ScrollConfiguration(
-                  behavior: ScrollConfiguration.of(context).copyWith(
-                    scrollbars: false,
-                    dragDevices: const {
-                      PointerDeviceKind.touch,
-                      PointerDeviceKind.mouse,
-                      PointerDeviceKind.trackpad,
-                    },
-                  ),
-                  child: SingleChildScrollView(
-                    controller: _tabsScrollController,
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        for (var i = 0; i < widget.animations.length; i++) ...[
-                          if (i > 0)
-                            Container(
-                              width: 1,
-                              height: 14,
-                              margin: const EdgeInsets.symmetric(horizontal: 11),
-                              color: const Color(0x73EFE3CF),
-                            ),
-                          _buildDishTab(i, safeIndex, widget.animations[i].tabLabel),
+                child: ShaderMask(
+                  shaderCallback: (rect) => const LinearGradient(
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                    colors: [
+                      Colors.transparent,
+                      Colors.white,
+                      Colors.white,
+                      Colors.transparent,
+                    ],
+                    stops: [0.0, 0.04, 0.94, 1.0],
+                  ).createShader(rect),
+                  blendMode: BlendMode.dstIn,
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(context).copyWith(
+                      scrollbars: false,
+                      dragDevices: const {
+                        PointerDeviceKind.touch,
+                        PointerDeviceKind.mouse,
+                        PointerDeviceKind.trackpad,
+                      },
+                    ),
+                    child: SingleChildScrollView(
+                      controller: _tabsScrollController,
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Row(
+                        children: [
+                          for (var i = 0; i < widget.animations.length; i++) ...[
+                            if (i > 0)
+                              Container(
+                                width: 1,
+                                height: 14,
+                                margin: const EdgeInsets.symmetric(horizontal: 11),
+                                color: const Color(0x73EFE3CF),
+                              ),
+                            _buildDishTab(i, safeIndex, widget.animations[i].tabLabel),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
                 ),
